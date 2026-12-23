@@ -1,0 +1,349 @@
+import { BookingStatus, ParsedBooking } from './booking.types';
+
+/** City / airport name -> IATA code. Lower-case keys; longest match wins. */
+export const CITY_TO_IATA: Record<string, string> = {
+  chennai: 'MAA',
+  madras: 'MAA',
+  ahmedabad: 'AMD',
+  amdavad: 'AMD',
+  delhi: 'DEL',
+  'new delhi': 'DEL',
+  mumbai: 'BOM',
+  bombay: 'BOM',
+  bengaluru: 'BLR',
+  bangalore: 'BLR',
+  hyderabad: 'HYD',
+  kolkata: 'CCU',
+  calcutta: 'CCU',
+  jaipur: 'JAI',
+  kochi: 'COK',
+  cochin: 'COK',
+  goa: 'GOI',
+  pune: 'PNQ',
+  coimbatore: 'CJB',
+  madurai: 'IXM',
+  trichy: 'TRZ',
+  tiruchirappalli: 'TRZ',
+  trivandrum: 'TRV',
+  thiruvananthapuram: 'TRV',
+  calicut: 'CCJ',
+  kozhikode: 'CCJ',
+  mangalore: 'IXE',
+  mysore: 'MYQ',
+  varanasi: 'VNS',
+  lucknow: 'LKO',
+  indore: 'IDR',
+  nagpur: 'NAG',
+  surat: 'STV',
+  vadodara: 'BDQ',
+  baroda: 'BDQ',
+  rajkot: 'RAJ',
+  bhopal: 'BHO',
+  patna: 'PAT',
+  guwahati: 'GAU',
+  bhubaneswar: 'BBI',
+  chandigarh: 'IXC',
+  amritsar: 'ATQ',
+  srinagar: 'SXR',
+  jammu: 'IXJ',
+  dehradun: 'DED',
+  visakhapatnam: 'VTZ',
+  vizag: 'VTZ',
+  vijayawada: 'VGA',
+  tirupati: 'TIR',
+  hubli: 'HBX',
+  belgaum: 'IXG',
+  agartala: 'IXA',
+  imphal: 'IMF',
+  ranchi: 'IXR',
+  raipur: 'RPR',
+  udaipur: 'UDR',
+  jodhpur: 'JDH',
+  portblair: 'IXZ',
+  'port blair': 'IXZ',
+  andaman: 'IXZ',
+  kullu: 'KUU',
+  manali: 'KUU',
+  dubai: 'DXB',
+  'abu dhabi': 'AUH',
+  sharjah: 'SHJ',
+  doha: 'DOH',
+  muscat: 'MCT',
+  kuwait: 'KWI',
+  riyadh: 'RUH',
+  jeddah: 'JED',
+  dammam: 'DMM',
+  bahrain: 'BAH',
+  singapore: 'SIN',
+  'kuala lumpur': 'KUL',
+  bangkok: 'BKK',
+  colombo: 'CMB',
+  male: 'MLE',
+  maldives: 'MLE',
+  kathmandu: 'KTM',
+  dhaka: 'DAC',
+  hongkong: 'HKG',
+  'hong kong': 'HKG',
+  tokyo: 'HND',
+  haneda: 'HND',
+  narita: 'NRT',
+  kansai: 'KIX',
+  osaka: 'KIX',
+  seoul: 'ICN',
+  beijing: 'PEK',
+  shanghai: 'PVG',
+  guangzhou: 'CAN',
+  jakarta: 'CGK',
+  bali: 'DPS',
+  denpasar: 'DPS',
+  manila: 'MNL',
+  hanoi: 'HAN',
+  'ho chi minh': 'SGN',
+  saigon: 'SGN',
+  london: 'LHR',
+  heathrow: 'LHR',
+  paris: 'CDG',
+  toulouse: 'TLS',
+  frankfurt: 'FRA',
+  munich: 'MUC',
+  amsterdam: 'AMS',
+  zurich: 'ZRH',
+  rome: 'FCO',
+  milan: 'MXP',
+  madrid: 'MAD',
+  barcelona: 'BCN',
+  vienna: 'VIE',
+  istanbul: 'IST',
+  athens: 'ATH',
+  'new york': 'JFK',
+  newark: 'EWR',
+  chicago: 'ORD',
+  'san francisco': 'SFO',
+  'los angeles': 'LAX',
+  toronto: 'YYZ',
+  vancouver: 'YVR',
+  sydney: 'SYD',
+  melbourne: 'MEL',
+  perth: 'PER',
+  auckland: 'AKL',
+  mauritius: 'MRU',
+  nairobi: 'NBO',
+  johannesburg: 'JNB',
+  cairo: 'CAI',
+};
+
+const KNOWN_CODES = new Set(Object.values(CITY_TO_IATA));
+const CODE_TO_CITY: Record<string, string> = {};
+for (const [city, code] of Object.entries(CITY_TO_IATA)) {
+  if (!CODE_TO_CITY[code]) CODE_TO_CITY[code] = city; // first entry per code is the canonical name
+}
+const title = (s: string) => s.replace(/\b\w/g, c => c.toUpperCase());
+
+const MONTHS: Record<string, number> = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
+const MONTH_RE = Object.keys(MONTHS)
+  .sort((a, b) => b.length - a.length)
+  .join('|');
+
+function iso(year: number, month: number, day: number): string | null {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) return null;
+  return d.toISOString().slice(0, 10);
+}
+
+function inferYear(month: number, day: number, ref: Date, explicitYear?: number): string | null {
+  if (explicitYear) return iso(explicitYear < 100 ? 2000 + explicitYear : explicitYear, month, day);
+  let year = ref.getUTCFullYear();
+  let candidate = iso(year, month, day);
+  // A travel date well in the past almost always means next year (e.g. "1 jan" sent in December).
+  if (candidate && Date.parse(candidate) < ref.getTime() - 30 * 24 * 3600 * 1000) {
+    year += 1;
+    candidate = iso(year, month, day);
+  }
+  return candidate;
+}
+
+/** All travel dates mentioned, in order, as ISO yyyy-mm-dd. */
+export function extractDates(text: string, ref: Date): string[] {
+  const found: Array<{ index: number; value: string }> = [];
+  const push = (index: number, value: string | null) => {
+    if (value) found.push({ index, value });
+  };
+  const lower = text.toLowerCase();
+  const consumed: Array<[number, number]> = [];
+  const overlaps = (start: number, end: number) => consumed.some(([s, e]) => start < e && end > s);
+
+  // Range: "25th to 27th dec", "dec 25th to 27th", "25 dec to 27 dec", "25/12 to 27/12"
+  const rangeRe = new RegExp(
+    `(?:(${MONTH_RE})\\.?\\s*)?(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:(${MONTH_RE})\\.?)?\\s*(?:to|-|–|—)\\s*(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:(${MONTH_RE})\\.?)?\\s*(\\d{4})?`,
+    'g',
+  );
+  for (const m of lower.matchAll(rangeRe)) {
+    const monthName = m[3] || m[5] || m[1];
+    if (!monthName) continue;
+    const month = MONTHS[monthName];
+    const year = m[6] ? Number(m[6]) : undefined;
+    push(m.index, inferYear(month, Number(m[2]), ref, year));
+    push(m.index + 1, inferYear(month, Number(m[4]), ref, year));
+    consumed.push([m.index, m.index + m[0].length]);
+  }
+
+  // "2027 January 22nd" / "January 22nd 2027" / "22nd january 2027" / "25 DEC" / "return feb 15th"
+  const patterns: Array<{ re: RegExp; pick: (m: RegExpMatchArray) => [number, number, number | undefined] }> = [
+    {
+      re: new RegExp(`(\\d{4})\\s+(${MONTH_RE})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?`, 'g'),
+      pick: m => [Number(m[3]), MONTHS[m[2]], Number(m[1])],
+    },
+    {
+      re: new RegExp(`(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH_RE})\\.?(?:\\s*,?\\s*(\\d{4}))?`, 'g'),
+      pick: m => [Number(m[1]), MONTHS[m[2]], m[3] ? Number(m[3]) : undefined],
+    },
+    {
+      re: new RegExp(`(${MONTH_RE})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*,?\\s*(\\d{4}))?`, 'g'),
+      pick: m => [Number(m[2]), MONTHS[m[1]], m[3] ? Number(m[3]) : undefined],
+    },
+    {
+      // Numeric d/m, d-m-y, d.m.y — day first (Indian convention). Not part of a phone number.
+      re: /(?<!\d)(\d{1,2})[/\-.](\d{1,2})(?:[/.-](\d{2,4}))?(?!\d)/g,
+      pick: m => [Number(m[1]), Number(m[2]), m[3] ? Number(m[3]) : undefined],
+    },
+  ];
+  for (const { re, pick } of patterns) {
+    for (const m of lower.matchAll(re)) {
+      if (overlaps(m.index, m.index + m[0].length)) continue;
+      const [day, month, year] = pick(m);
+      if (month > 12 || day > 31) continue;
+      push(m.index, inferYear(month, day, ref, year));
+      consumed.push([m.index, m.index + m[0].length]);
+    }
+  }
+
+  found.sort((a, b) => a.index - b.index);
+  const out: string[] = [];
+  for (const f of found) if (!out.includes(f.value)) out.push(f.value);
+  return out;
+}
+
+/** Route like "Chennai (MAA) -> Ahmedabad (AMD)" from city names and/or IATA codes. */
+export function extractRoute(text: string): string {
+  const hits: Array<{ index: number; code: string }> = [];
+  const lower = text.toLowerCase();
+  for (const [city, code] of Object.entries(CITY_TO_IATA)) {
+    const re = new RegExp(`(?<![a-z])${city.replace(/ /g, '\\s+')}(?![a-z])`, 'g');
+    for (const m of lower.matchAll(re)) hits.push({ index: m.index, code });
+  }
+  // Standalone known IATA codes (AMD-MAA, "Amd maa", MAA to CDG). Original case or lower both ok
+  // because the code must be in the known set; skip codes already covered by a city-name hit.
+  for (const m of text.matchAll(/(?<![A-Za-z])([A-Za-z]{3})(?![A-Za-z])/g)) {
+    const code = m[1].toUpperCase();
+    if (KNOWN_CODES.has(code)) hits.push({ index: m.index, code });
+  }
+  hits.sort((a, b) => a.index - b.index);
+  const codes: string[] = [];
+  for (const h of hits) {
+    if (codes[codes.length - 1] !== h.code) codes.push(h.code);
+  }
+  // A single stray code is not a sector; require at least two distinct points.
+  if (codes.length < 2) return '';
+  return codes.map(c => `${title(CODE_TO_CITY[c] || c)} (${c})`).join(' -> ');
+}
+
+export function extractPhone(text: string): string {
+  const intl = text.match(/\+\d{1,3}[\s-]?\d{4,5}[\s-]?\d{4,6}/);
+  const indian = text.match(/(?<!\d)(?:\+?91[\s-]?)?([6-9]\d{4})[\s-]?(\d{5})(?!\d)/);
+  if (indian) return `+91 ${indian[1]} ${indian[2]}`;
+  if (intl) return intl[0].replace(/[\s-]/g, ' ').trim();
+  return '';
+}
+
+export function extractPax(text: string): number | null {
+  const m =
+    text.match(/(\d{1,3})\s*(?:pax|passengers?|travellers?|travelers?|adults?|persons?|people|members?|seats?)\b/i) ||
+    text.match(/\bpax\s*[:-]?\s*(\d{1,3})\b/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n > 0 && n <= 500 ? n : null;
+}
+
+const ACK_PATTERNS: Array<{ status: BookingStatus; re: RegExp }> = [
+  {
+    status: 'Ticket Issued',
+    re: /\b(ticket|tickets|pnr)\s+(issued|done|booked|confirmed)\b|\bissued\s+(the\s+)?ticket\b/,
+  },
+  {
+    status: 'Fare Given',
+    re: /\b(fare|fares|rate|rates|price|prices|quote|quotation)\s+(given|shared|sent|updated)\b|\bgiven\s+(the\s+)?(fare|rates?|price)\b/,
+  },
+  { status: 'Spoken', re: /\b(spoken|spoke|called|calling|talked|discussed)\b/ },
+  {
+    status: 'OK / Acknowledged',
+    re: /^(ok|okay|okk|ok sir|okay sir|noted|done|yes|yes myself|myself|checking|will check|working on it|on it|sure|fine|alright|received|acknowledged)\b/,
+  },
+];
+
+/** Status if this message is an acknowledgement/update, else null. */
+export function classifyAck(text: string): BookingStatus | null {
+  const clean = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return null;
+  const words = clean.split(' ').length;
+  for (const { status, re } of ACK_PATTERNS) {
+    if (re.test(clean) && (words <= 10 || status !== 'OK / Acknowledged')) return status;
+  }
+  return null;
+}
+
+const QUERY_KEYWORDS =
+  /\b(price|fare|fares|ticket|tickets|flight|flights|booking|book|quote|quotation|refund|visa|itinerary|sector|sectors|pax|passenger|passengers|travel|trip|tour|hotel|package|call him|call her|please call|pls call|kya price|rate|rates|availability|available|direct|via)\b/i;
+
+export function parseBookingText(text: string, ref: Date): ParsedBooking {
+  const route = extractRoute(text);
+  const dates = extractDates(text, ref);
+  const clientContact = extractPhone(text);
+  const pax = extractPax(text);
+  const ackStatus = classifyAck(text);
+  const hasKeyword = QUERY_KEYWORDS.test(text);
+  const isQuery =
+    !ackStatus &&
+    (route !== '' ||
+      (dates.length > 0 && hasKeyword) ||
+      (clientContact !== '' && hasKeyword) ||
+      (pax !== null && hasKeyword));
+  return {
+    route,
+    travelDate: dates[0] || '',
+    returnDate: dates[1] || '',
+    clientContact,
+    pax,
+    isQuery,
+    ackStatus,
+  };
+}

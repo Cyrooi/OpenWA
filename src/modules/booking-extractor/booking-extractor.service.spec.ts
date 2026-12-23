@@ -1,0 +1,177 @@
+import ExcelJS from 'exceljs';
+import { BookingExtractorService, BookingExtractorConfig } from './booking-extractor.service';
+import { BookingStoreService } from './booking-store.service';
+import { ExcelReportService } from './excel-report.service';
+import { EmailReportService } from './email-report.service';
+import { OcrService } from './ocr.service';
+import { BookingIncomingMessage } from './booking.types';
+
+const GROUP_ID = '120207000000000000@g.us';
+const config: BookingExtractorConfig = {
+  enabled: true,
+  groups: new Map([[GROUP_ID, 'RT Test Operations']]),
+  timeZone: 'Asia/Kolkata',
+  reportTime: '20:00',
+  ackWindowMinutes: 720,
+  ocrEnabled: true,
+};
+
+function makeService(ocrText = '') {
+  const store = new BookingStoreService(':memory:');
+  const sent: unknown[] = [];
+  const email = new EmailReportService(() => ({
+    sendMail: (opts: unknown) => {
+      sent.push(opts);
+      return Promise.resolve({});
+    },
+  }));
+  const svc = new BookingExtractorService(
+    { register: jest.fn(), unregister: jest.fn() } as never,
+    store,
+    new ExcelReportService(),
+    email,
+    new OcrService(() => Promise.resolve(ocrText)),
+    config,
+  );
+  return { svc, store, sent };
+}
+
+const base = (over: Partial<BookingIncomingMessage>): BookingIncomingMessage => ({
+  id: 'm1',
+  chatId: GROUP_ID,
+  from: GROUP_ID,
+  author: '919000000010@c.us',
+  body: '',
+  type: 'text',
+  timestamp: Date.parse('2026-12-23T10:00:00+05:30') / 1000,
+  isGroup: true,
+  contact: { name: 'Test Sender' },
+  ...over,
+});
+
+describe('BookingExtractorService', () => {
+  it('extracts a group query and links an ok reply by quote', async () => {
+    const { svc, store } = makeService();
+    const row = await svc.handleMessage(
+      base({ body: 'Chennai to Ahmedabad 25 DEC 3 pax client +91 90000 00001 kya price h' }),
+      's1',
+    );
+    expect(row?.groupName).toBe('RT Test Operations');
+    expect(row?.route).toContain('MAA');
+    expect(row?.status).toBe('Pending');
+
+    const acked = await svc.handleMessage(
+      base({
+        id: 'm2',
+        body: 'ok sir',
+        timestamp: Date.parse('2026-12-23T10:20:00+05:30') / 1000,
+        contact: { name: 'Test Attendant' },
+        quotedMessage: { id: 'm1', body: 'query' },
+      }),
+      's1',
+    );
+    expect(acked?.status).toBe('OK / Acknowledged');
+    expect(acked?.attendedBy).toBe('Test Attendant');
+    expect(acked?.responseMinutes).toBe(20);
+    expect(store.allRows()).toHaveLength(1);
+  });
+
+  it('fallback ack matches nearest pending query; a later query does not steal it', async () => {
+    const { svc, store } = makeService();
+    await svc.handleMessage(base({ id: 'q1', body: 'Chennai to Jaipur 26 dec 2 pax fare' }), 's1');
+    await svc.handleMessage(
+      base({
+        id: 'a1',
+        body: 'spoken',
+        contact: { name: 'Attendant A' },
+        timestamp: Date.parse('2026-12-23T10:30:00+05:30') / 1000,
+      }),
+      's1',
+    );
+    await svc.handleMessage(
+      base({
+        id: 'q2',
+        body: 'Delhi to Goa 27 dec 4 pax fare',
+        timestamp: Date.parse('2026-12-23T11:00:00+05:30') / 1000,
+      }),
+      's1',
+    );
+    const rows = store.allRows();
+    expect(rows.find(r => r.id === 'q1')?.status).toBe('Spoken');
+    expect(rows.find(r => r.id === 'q2')?.status).toBe('Pending');
+  });
+
+  it('ignores chats outside the allowlist and dedupes message ids', async () => {
+    const { svc, store } = makeService();
+    expect(
+      await svc.handleMessage(
+        base({ chatId: '919000000099@c.us', isGroup: false, body: 'Chennai to Delhi 25 dec fare' }),
+        's1',
+      ),
+    ).toBeNull();
+    const msg = base({ body: 'Chennai to Delhi 25 dec fare' });
+    expect(await svc.handleMessage(msg, 's1')).not.toBeNull();
+    expect(await svc.handleMessage(msg, 's1')).toBeNull();
+    expect(store.allRows()).toHaveLength(1);
+  });
+
+  it('OCR itinerary image becomes a query with route/dates/pax from image text', async () => {
+    const { svc } = makeService('Multi-city 18 May 2027 Chennai to Kansai, return 1 Jun 2027, 3 travellers');
+    const row = await svc.handleMessage(
+      base({
+        id: 'img1',
+        type: 'image',
+        body: 'Price for this?',
+        media: { mimetype: 'image/jpeg', data: Buffer.from('fake').toString('base64') },
+      }),
+      's1',
+    );
+    expect(row?.route).toContain('KIX');
+    expect(row?.pax).toBe(3);
+    expect(row?.ocrText).toContain('Kansai');
+  });
+
+  it('document attachment name is captured', async () => {
+    const { svc } = makeService();
+    const row = await svc.handleMessage(
+      base({
+        id: 'doc1',
+        type: 'document',
+        body: 'Manali tour quote 27 dec 2 pax Chennai to Delhi',
+        media: { mimetype: 'application/pdf', filename: 'Sample-Tour-Quote.pdf' },
+      }),
+      's1',
+    );
+    expect(row?.attachment).toBe('Sample-Tour-Quote.pdf');
+  });
+
+  it('generates a readable Excel report and emails it via mocked transport', async () => {
+    const { svc, sent } = makeService();
+    await svc.handleMessage(base({ body: 'Chennai to Ahmedabad 25 DEC 3 pax client +91 90000 00001' }), 's1');
+    const { dateIso, rows, excel } = await svc.generateReport('2026-12-23');
+    expect(dateIso).toBe('2026-12-23');
+    expect(rows).toHaveLength(1);
+
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(excel as never);
+    const ws = wb.getWorksheet('Booking Queries');
+    expect(ws).toBeDefined();
+    expect(ws?.getCell(2, 4).value).toBe('Group Name');
+    expect(ws?.getCell(3, 4).value).toBe('RT Test Operations');
+    expect(ws?.getCell(3, 15).value).toBe('Pending');
+    expect(wb.getWorksheet('Summary')).toBeDefined();
+
+    process.env.SMTP_HOST = 'smtp.example.invalid';
+    process.env.SMTP_USER = 'reports@example.invalid';
+    try {
+      const result = await svc.sendReport('2026-12-23');
+      expect(result.rows).toBe(1);
+    } finally {
+      delete process.env.SMTP_HOST;
+      delete process.env.SMTP_USER;
+    }
+    const mail = sent[0] as { to: string; attachments: Array<{ filename: string }> };
+    expect(mail.to).toBe('backoffice@roundtrip.in');
+    expect(mail.attachments[0].filename).toBe('Roundtrip-Booking-Report-2026-12-23.xlsx');
+  });
+});
