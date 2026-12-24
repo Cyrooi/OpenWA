@@ -54,12 +54,43 @@ export class BookingStoreService {
   }
 
   /** Insert a query row. Returns false when the message id was already recorded. */
-  addQuery(row: BookingRow): boolean {
+  addQuery(row: BookingRow, retentionDays = 30): boolean {
     this.load();
     if (this.data.rows.some(r => r.id === row.id)) return false;
     this.data.rows.push(row);
+    this.pruneOlderThan(retentionDays, false);
     this.save();
     return true;
+  }
+
+  /** Remove rows older than `retentionDays` (no-op when <= 0). */
+  pruneOlderThan(retentionDays: number, persist = true): number {
+    if (!retentionDays || retentionDays <= 0) return 0;
+    this.load();
+    const cutoff = Date.now() - retentionDays * 24 * 3600 * 1000;
+    const before = this.data.rows.length;
+    this.data.rows = this.data.rows.filter(r => Date.parse(r.timestamp) >= cutoff);
+    const removed = before - this.data.rows.length;
+    if (removed > 0 && persist) this.save();
+    return removed;
+  }
+
+  /** Backfill human-readable group names for rows still showing a raw JID. */
+  updateGroupNames(nameByChatId: Map<string, string>): number {
+    if (nameByChatId.size === 0) return 0;
+    this.load();
+    let updated = 0;
+    for (const row of this.data.rows) {
+      if (!row.groupName || row.groupName.endsWith('@g.us')) {
+        const resolved = nameByChatId.get(row.chatId);
+        if (resolved && resolved !== row.groupName) {
+          row.groupName = resolved;
+          updated += 1;
+        }
+      }
+    }
+    if (updated > 0) this.save();
+    return updated;
   }
 
   /**

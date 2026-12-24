@@ -1838,3 +1838,59 @@ export const statusApi = {
     `${API_BASE_URL}/sessions/${encodeURIComponent(sessionId)}/status/${encodeURIComponent(statusId)}/media`,
 };
 
+export interface BookingExtractorStatus {
+  enabled: boolean;
+  trackedChats: Array<{ id: string; name: string }>;
+  excludedChats?: string[];
+  timeZone: string;
+  reportTime: string;
+  ocrEnabled: boolean;
+  totalRows: number;
+  lastDailyReportDate: string;
+}
+
+export interface BookingExtractorRow {
+  id: string;
+  sessionId: string;
+  chatId: string;
+  groupName: string;
+  timestamp: string;
+  querySentBy: string;
+  clientContact: string;
+  route: string;
+  travelDate: string;
+  returnDate: string;
+  pax: number | null;
+  queryDetails: string;
+  ocrText: string;
+  attachment: string;
+  attendedBy: string;
+  status: 'Pending' | 'OK / Acknowledged' | 'Spoken' | 'Fare Given' | 'Ticket Issued';
+  respondedAt: string;
+  responseMinutes: number | null;
+}
+
+export const bookingExtractorApi = {
+  getStatus: () => request<BookingExtractorStatus>('/booking-extractor/status'),
+  getRows: (date?: string) =>
+    request<{ dateIso: string; rows: BookingExtractorRow[] }>(
+      date ? `/booking-extractor/rows?date=${encodeURIComponent(date)}` : '/booking-extractor/rows',
+    ),
+  sendReport: (date?: string) =>
+    request<{ dateIso: string; rows: number }>('/booking-extractor/send', {
+      method: 'POST',
+      body: JSON.stringify(date ? { date } : {}),
+    }),
+  downloadReport: async (date?: string): Promise<Blob> => {
+    const url = date
+      ? `${API_BASE_URL}/booking-extractor/report?date=${encodeURIComponent(date)}`
+      : `${API_BASE_URL}/booking-extractor/report`;
+    const res = await fetch(url, {
+      credentials: 'include',
+      headers: { [DASHBOARD_CSRF_HEADER]: DASHBOARD_CSRF_HEADER_VALUE },
+    });
+    if (!res.ok) throw new Error(`Download failed (${res.status})`);
+    return res.blob();
+  },
+};
+

@@ -9,6 +9,7 @@ import {
   Webhook,
   Key,
   FileText,
+  FileSpreadsheet,
   ClipboardList,
   LogOut,
   Send,
@@ -52,6 +53,7 @@ const allNavItems = [
   { to: '/message-tester', icon: Send, key: 'messageTester' as const, adminOnly: false },
   // Backend /infra/* is ADMIN-only; hide the nav item from non-admins (UX + defense-in-depth).
   { to: '/infrastructure', icon: Server, key: 'infrastructure' as const, adminOnly: true, unscopedOnly: true },
+  { to: '/booking-reports', icon: FileSpreadsheet, key: 'bookingReports' as const, label: 'Booking Reports', adminOnly: true, unscopedOnly: true },
   { to: '/plugins', icon: Puzzle, key: 'plugins' as const, adminOnly: true, unscopedOnly: true },
   // Backend /audit is ADMIN-only too.
   { to: '/logs', icon: FileText, key: 'logs' as const, adminOnly: true },
@@ -299,8 +301,9 @@ export function Layout({ onLogout, userRole }: LayoutProps) {
         </div>
 
         <nav className="sidebar-nav">
-          {navItems.map(({ to, icon: Icon, key }) => {
-            const label = t(`nav.${key}`);
+          {navItems.map(item => {
+            const { to, icon: Icon, key } = item;
+            const label = 'label' in item && item.label ? item.label : t(`nav.${key}`);
             return (
               <NavLink
                 key={to}

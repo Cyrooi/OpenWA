@@ -82,4 +82,15 @@ describe('parseBookingText', () => {
     expect(p.isQuery).toBe(false);
     expect(p.ackStatus).toBe('OK / Acknowledged');
   });
+  it('handles shorthand dates, xN pax, adults+children, and expanded cities', () => {
+    const p = parseBookingText('Bagdogra to Phuket 25dec x 4 fare', REF);
+    expect(p.isQuery).toBe(true);
+    expect(p.route).toBe('Bagdogra (IXB) -> Phuket (HKT)');
+    expect(p.travelDate).toBe('2026-12-25');
+    expect(p.pax).toBe(4);
+
+    const p2 = parseBookingText('Chennai to Dubai tomorrow 2 adults 1 child ticket', REF);
+    expect(p2.travelDate).toBe('2026-12-24');
+    expect(p2.pax).toBe(3);
+  });
 });

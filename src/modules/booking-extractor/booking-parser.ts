@@ -130,6 +130,49 @@ export const CITY_TO_IATA: Record<string, string> = {
   nairobi: 'NBO',
   johannesburg: 'JNB',
   cairo: 'CAI',
+  leh: 'IXL',
+  bagdogra: 'IXB',
+  kannur: 'CNN',
+  pondicherry: 'PNY',
+  puducherry: 'PNY',
+  shirdi: 'SAG',
+  aurangabad: 'IXU',
+  jabalpur: 'JBP',
+  gaya: 'GAY',
+  gorakhpur: 'GOP',
+  kanpur: 'KNU',
+  tuticorin: 'TCR',
+  salem: 'SXV',
+  kashmir: 'SXR',
+  phuket: 'HKT',
+  krabi: 'KBV',
+  pattaya: 'UTP',
+  'chiang mai': 'CNX',
+  'da nang': 'DAD',
+  'phu quoc': 'PQC',
+  'siem reap': 'REP',
+  'phnom penh': 'PNH',
+  langkawi: 'LGK',
+  penang: 'PEN',
+  almaty: 'ALA',
+  tashkent: 'TAS',
+  baku: 'GYD',
+  tbilisi: 'TBS',
+  medina: 'MED',
+  madinah: 'MED',
+  gatwick: 'LGW',
+  manchester: 'MAN',
+  birmingham: 'BHX',
+  edinburgh: 'EDI',
+  dublin: 'DUB',
+  lisbon: 'LIS',
+  prague: 'PRG',
+  budapest: 'BUD',
+  brussels: 'BRU',
+  geneva: 'GVA',
+  nice: 'NCE',
+  venice: 'VCE',
+  taipei: 'TPE',
 };
 
 const KNOWN_CODES = new Set(Object.values(CITY_TO_IATA));
@@ -220,11 +263,11 @@ export function extractDates(text: string, ref: Date): string[] {
       pick: m => [Number(m[3]), MONTHS[m[2]], Number(m[1])],
     },
     {
-      re: new RegExp(`(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH_RE})\\.?(?:\\s*,?\\s*(\\d{4}))?`, 'g'),
+      re: new RegExp(`(\\d{1,2})(?:st|nd|rd|th)?\\s*(${MONTH_RE})\\.?(?:\\s*,?\\s*(\\d{4}))?`, 'g'),
       pick: m => [Number(m[1]), MONTHS[m[2]], m[3] ? Number(m[3]) : undefined],
     },
     {
-      re: new RegExp(`(${MONTH_RE})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*,?\\s*(\\d{4}))?`, 'g'),
+      re: new RegExp(`(${MONTH_RE})\\.?\\s*(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*,?\\s*(\\d{4}))?`, 'g'),
       pick: m => [Number(m[2]), MONTHS[m[1]], m[3] ? Number(m[3]) : undefined],
     },
     {
@@ -246,6 +289,12 @@ export function extractDates(text: string, ref: Date): string[] {
   found.sort((a, b) => a.index - b.index);
   const out: string[] = [];
   for (const f of found) if (!out.includes(f.value)) out.push(f.value);
+  if (out.length === 0) {
+    if (/\b(today|tonight)\b/.test(lower)) out.push(ref.toISOString().slice(0, 10));
+    else if (/\btomorrow\b|\btmrw\b/.test(lower)) {
+      out.push(new Date(ref.getTime() + 24 * 3600 * 1000).toISOString().slice(0, 10));
+    }
+  }
   return out;
 }
 
@@ -282,9 +331,15 @@ export function extractPhone(text: string): string {
 }
 
 export function extractPax(text: string): number | null {
+  const adultsChildren = text.match(/(\d{1,2})\s*(?:adults?|adt|a)\s*(?:\+|and|,)?\s*(\d{1,2})\s*(?:children|child|chd|c)\b/i);
+  if (adultsChildren) {
+    const sum = Number(adultsChildren[1]) + Number(adultsChildren[2]);
+    if (sum > 0 && sum <= 500) return sum;
+  }
   const m =
-    text.match(/(\d{1,3})\s*(?:pax|passengers?|travellers?|travelers?|adults?|persons?|people|members?|seats?)\b/i) ||
-    text.match(/\bpax\s*[:-]?\s*(\d{1,3})\b/i);
+    text.match(/(\d{1,3})\s*(?:pax|passengers?|travellers?|travelers?|adults?|adt|persons?|people|members?|seats?|tickets?)\b/i) ||
+    text.match(/\bpax\s*[:-]?\s*(\d{1,3})\b/i) ||
+    text.match(/(?:^|\s)[x*]\s*(\d{1,2})(?=\s|$|[,.])/i);
   if (!m) return null;
   const n = Number(m[1]);
   return n > 0 && n <= 500 ? n : null;

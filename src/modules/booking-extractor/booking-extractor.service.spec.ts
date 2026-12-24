@@ -213,4 +213,42 @@ describe('BookingExtractorService', () => {
     expect(mail.to).toBe('backoffice@roundtrip.in');
     expect(mail.attachments[0].filename).toBe('Roundtrip-Booking-Report-2026-12-23.xlsx');
   });
+
+  it('resolves group display names from SessionService and prunes old rows', async () => {
+    const store = new BookingStoreService(':memory:');
+    const email = new EmailReportService(() => ({ sendMail: () => Promise.resolve({}) }));
+    const mockSessions = {
+      listGroups: jest.fn().mockResolvedValue([{ id: '120363999@g.us', name: 'Resolved VIP Group' }]),
+    };
+    const mockLlm = {
+      enrich: jest.fn().mockResolvedValue({ pax: 4 }),
+    };
+    const svc = new BookingExtractorService(
+      { register: jest.fn(), unregister: jest.fn() } as never,
+      store,
+      new ExcelReportService(),
+      email,
+      new OcrService(() => Promise.resolve('')),
+      { ...config, groups: new Map([['*', '*']]), retentionDays: 30 },
+      mockSessions as never,
+      mockLlm as never,
+    );
+    const row = await svc.handleMessage(
+      base({ id: 'res1', chatId: '120363999@g.us', body: 'Chennai to Delhi 25dec fare' }),
+      's1',
+    );
+    expect(row?.groupName).toBe('Resolved VIP Group');
+    expect(row?.pax).toBe(4);
+
+    // Old row (> 30 days) is pruned
+    store.addQuery(
+      {
+        ...(row as NonNullable<typeof row>),
+        id: 'old1',
+        timestamp: '2026-01-01T00:00:00.000Z',
+      },
+      30,
+    );
+    expect(store.allRows().some(r => r.id === 'old1')).toBe(false);
+  });
 });

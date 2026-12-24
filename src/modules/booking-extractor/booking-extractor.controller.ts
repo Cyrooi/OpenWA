@@ -23,6 +23,13 @@ export class BookingExtractorController {
     return this.extractor.status();
   }
 
+  @Get('rows')
+  @ApiOperation({ summary: 'List extracted booking rows for a date (yyyy-mm-dd, default today)' })
+  @ApiResponse({ status: 200, description: 'Extracted rows.' })
+  async rows(@Query('date') date: string | undefined): Promise<{ dateIso: string; rows: unknown[] }> {
+    return this.extractor.rowsForDate(date || undefined);
+  }
+
   @Get('report')
   @ApiOperation({ summary: 'Download the booking report Excel for a date (yyyy-mm-dd, default today)' })
   @ApiResponse({ status: 200, description: 'Excel report.' })

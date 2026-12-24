@@ -1,10 +1,12 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { createLogger } from '../../common/services/logger.service';
 import { HookManager } from '../../core/hooks/hook-manager.service';
+import { SessionService } from '../session/session.service';
 import { parseBookingText, classifyAck } from './booking-parser';
 import { BookingStoreService } from './booking-store.service';
 import { ExcelReportService, formatDate } from './excel-report.service';
 import { EmailReportService } from './email-report.service';
+import { LlmParserService } from './llm-parser.service';
 import { OcrService } from './ocr.service';
 import { BookingIncomingMessage, BookingRow } from './booking.types';
 
@@ -18,6 +20,7 @@ export interface BookingExtractorConfig {
   reportTime: string; // HH:MM in timeZone
   ackWindowMinutes: number;
   ocrEnabled: boolean;
+  retentionDays?: number;
 }
 
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): BookingExtractorConfig {
@@ -44,6 +47,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): BookingExtr
     reportTime: env.BOOKING_REPORT_TIME || '20:00',
     ackWindowMinutes: Number(env.BOOKING_ACK_WINDOW_MINUTES || 720),
     ocrEnabled: env.BOOKING_OCR_ENABLED !== 'false',
+    retentionDays: Number(env.BOOKING_RETENTION_DAYS || 30),
   };
 }
 
@@ -52,6 +56,8 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = createLogger('BookingExtractorService');
   private hookId: string | null = null;
   private timer: NodeJS.Timeout | null = null;
+  private readonly groupNameCache = new Map<string, string>();
+  private groupCacheAt = 0;
   readonly config: BookingExtractorConfig;
 
   constructor(
@@ -61,6 +67,8 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     private readonly email: EmailReportService,
     private readonly ocr: OcrService,
     @Optional() @Inject('BOOKING_EXTRACTOR_CONFIG') config?: BookingExtractorConfig,
+    @Optional() private readonly sessions?: SessionService,
+    @Optional() private readonly llm?: LlmParserService,
   ) {
     this.config = config || configFromEnv();
   }
@@ -93,11 +101,37 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     if (this.timer) clearInterval(this.timer);
   }
 
-  private isExcluded(msg: BookingIncomingMessage): boolean {
+  private async resolveGroupName(chatId: string, sessionId: string, payloadName?: string): Promise<string> {
+    if (payloadName && !payloadName.endsWith('@g.us')) {
+      this.groupNameCache.set(chatId, payloadName);
+      return payloadName;
+    }
+    const cached = this.groupNameCache.get(chatId);
+    if (cached) return cached;
+    await this.refreshGroupCache(sessionId);
+    return this.groupNameCache.get(chatId) || chatId;
+  }
+
+  private async refreshGroupCache(sessionId?: string): Promise<void> {
+    if (!this.sessions || !sessionId) return;
+    if (Date.now() - this.groupCacheAt < 10 * 60_000 && this.groupNameCache.size > 0) return;
+    this.groupCacheAt = Date.now();
+    try {
+      const list = await this.sessions.listGroups(sessionId);
+      for (const g of list) {
+        if (g.id && g.name) this.groupNameCache.set(g.id, g.name.trim());
+      }
+      this.store.updateGroupNames(this.groupNameCache);
+    } catch {
+      // Session may still be starting; keep existing cache and retry later.
+    }
+  }
+
+  private isExcluded(msg: BookingIncomingMessage, resolvedName?: string): boolean {
     const excluded = this.config.excludedGroups;
     if (!excluded || excluded.size === 0) return false;
     if (excluded.has(msg.chatId)) return true;
-    const payloadName = (msg.groupName || msg.chatName || '').trim().toLowerCase();
+    const payloadName = (resolvedName || msg.groupName || msg.chatName || '').trim().toLowerCase();
     if (!payloadName) return false;
     for (const entry of excluded) {
       if (entry.toLowerCase() === payloadName) return true;
@@ -106,10 +140,10 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Display name for an allowlisted chat, or null when the chat is not tracked. */
-  private trackedName(msg: BookingIncomingMessage): string | null {
-    if (this.isExcluded(msg)) return null;
+  private trackedName(msg: BookingIncomingMessage, resolvedName?: string): string | null {
+    if (this.isExcluded(msg, resolvedName)) return null;
     if (this.config.groups.has(msg.chatId)) return this.config.groups.get(msg.chatId) as string;
-    const payloadName = msg.groupName || msg.chatName;
+    const payloadName = resolvedName || msg.groupName || msg.chatName;
     if (payloadName && this.config.groups.has(payloadName)) return payloadName;
     if (this.config.groups.has('*') && (msg.isGroup || msg.chatId.endsWith('@g.us'))) {
       return payloadName || msg.chatId;
@@ -130,7 +164,11 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
 
   async handleMessage(msg: BookingIncomingMessage, sessionId: string): Promise<BookingRow | null> {
     if (!this.config.enabled || !msg || !msg.chatId || msg.type === 'revoked') return null;
-    const tracked = this.trackedName(msg);
+    const isGroup = msg.isGroup || msg.chatId.endsWith('@g.us');
+    const resolvedName = isGroup
+      ? await this.resolveGroupName(msg.chatId, sessionId, msg.groupName || msg.chatName)
+      : undefined;
+    const tracked = this.trackedName(msg, resolvedName);
     if (tracked === null) return null;
 
     const at = new Date((msg.timestamp || Date.now() / 1000) * 1000);
@@ -162,18 +200,19 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     const mediaQuery = Boolean(attachment || ocrText) && /\b(price|fare|quote|ticket|booking)\b/i.test(body);
     if (!parsed.isQuery && !mediaQuery) return null;
 
+    const llmPatch = await this.llm?.enrich(combined, at, parsed);
     const row: BookingRow = {
       id: msg.id,
       sessionId,
       chatId: msg.chatId,
-      groupName: msg.isGroup ? tracked : 'Direct chat',
+      groupName: isGroup ? tracked : 'Direct chat',
       timestamp: at.toISOString(),
       querySentBy: sender,
-      clientContact: parsed.clientContact,
-      route: parsed.route,
-      travelDate: parsed.travelDate,
-      returnDate: parsed.returnDate,
-      pax: parsed.pax,
+      clientContact: llmPatch?.clientContact || parsed.clientContact,
+      route: llmPatch?.route || parsed.route,
+      travelDate: llmPatch?.travelDate || parsed.travelDate,
+      returnDate: llmPatch?.returnDate || parsed.returnDate,
+      pax: llmPatch?.pax ?? parsed.pax,
       queryDetails: body,
       ocrText,
       attachment,
@@ -182,12 +221,26 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
       respondedAt: '',
       responseMinutes: null,
     };
-    return this.store.addQuery(row) ? row : null;
+    return this.store.addQuery(row, this.config.retentionDays ?? 30) ? row : null;
+  }
+
+  async rowsForDate(dateIso?: string): Promise<{ dateIso: string; rows: BookingRow[] }> {
+    const date = dateIso || formatDate(new Date().toISOString(), this.config.timeZone);
+    const rows = this.store.rowsForDate(date, this.config.timeZone);
+    const missingNames = rows.some(r => !r.groupName || r.groupName.endsWith('@g.us'));
+    if (missingNames) {
+      const firstSession = rows.find(r => r.sessionId)?.sessionId;
+      if (firstSession) {
+        this.groupCacheAt = 0;
+        await this.refreshGroupCache(firstSession);
+      }
+      return { dateIso: date, rows: this.store.rowsForDate(date, this.config.timeZone) };
+    }
+    return { dateIso: date, rows };
   }
 
   async generateReport(dateIso?: string): Promise<{ dateIso: string; rows: BookingRow[]; excel: Buffer }> {
-    const date = dateIso || formatDate(new Date().toISOString(), this.config.timeZone);
-    const rows = this.store.rowsForDate(date, this.config.timeZone);
+    const { dateIso: date, rows } = await this.rowsForDate(dateIso);
     const excel = await this.excel.generate(rows, date, this.config.timeZone);
     return { dateIso: date, rows, excel };
   }
