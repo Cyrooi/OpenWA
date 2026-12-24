@@ -198,6 +198,8 @@ describe('BookingExtractorService', () => {
     expect(ws?.getCell(2, 4).value).toBe('Group Name');
     expect(ws?.getCell(3, 4).value).toBe('RT Test Operations');
     expect(ws?.getCell(3, 15).value).toBe('Pending');
+    expect(ws?.getCell(2, 17).value).toBe('Group Query');
+    expect(ws?.getCell(3, 17).value).toBe('No');
     expect(wb.getWorksheet('Summary')).toBeDefined();
 
     process.env.SMTP_HOST = 'smtp.example.invalid';

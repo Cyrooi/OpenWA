@@ -177,6 +177,7 @@ export function BookingReports() {
                 <th>Route</th>
                 <th>Travel Date</th>
                 <th>Pax</th>
+                <th>Group Query</th>
                 <th>Contact</th>
                 <th>Status</th>
                 <th>Attended By</th>
@@ -195,6 +196,7 @@ export function BookingReports() {
                     {r.returnDate ? ` → ${r.returnDate}` : ''}
                   </td>
                   <td>{r.pax ?? '—'}</td>
+                  <td>{r.pax !== null && r.pax > 10 ? 'Yes' : 'No'}</td>
                   <td>{r.clientContact || '—'}</td>
                   <td>
                     <span className={`booking-status-badge ${r.status === 'Pending' ? 'pending' : 'attended'}`}>

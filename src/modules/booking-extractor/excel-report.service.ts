@@ -23,6 +23,7 @@ export const REPORT_COLUMNS: Array<{
   { header: 'Attended By', width: 22, value: r => r.attendedBy },
   { header: 'Status', width: 18, value: r => r.status },
   { header: 'Response Time', width: 14, value: r => (r.responseMinutes === null ? '' : `${r.responseMinutes} min`) },
+  { header: 'Group Query', width: 13, value: r => (r.pax !== null && r.pax > 10 ? 'Yes' : 'No') },
 ];
 
 const STATUS_FILL: Record<BookingStatus, string> = {
