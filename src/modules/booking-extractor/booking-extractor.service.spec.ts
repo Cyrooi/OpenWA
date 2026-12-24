@@ -336,4 +336,31 @@ describe('BookingExtractorService', () => {
     );
     expect(store.allRows().find(r => r.id === 'q-raw')?.status).toBe('Forwarded');
   });
+
+  it('deduplicates same client contact + sector + date and preserves first attendant', async () => {
+    const { svc, store } = makeService();
+    await svc.handleMessage(
+      base({
+        id: 'dup1',
+        body: 'Chennai to Delhi 28 dec 2 pax +91 98765 43210 fare',
+        contact: { name: 'Sender 1' },
+      }),
+      's1',
+    );
+    await svc.handleMessage(
+      base({
+        id: 'dup2',
+        body: 'Chennai to Delhi 28 dec 2 pax 9876543210 price',
+        contact: { name: 'Sender 2' },
+      }),
+      's1',
+    );
+    expect(store.allRows()).toHaveLength(1);
+
+    await svc.handleMessage(base({ id: 'ack1', body: 'ok', contact: { name: 'First Agent' } }), 's1');
+    await svc.handleMessage(base({ id: 'ack2', body: 'fare given', contact: { name: 'Second Agent' } }), 's1');
+    const row = store.allRows()[0];
+    expect(row.attendedBy).toBe('First Agent');
+    expect(row.status).toBe('Fare Given');
+  });
 });

@@ -254,7 +254,7 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
       respondedAt: isFwd ? at.toISOString() : '',
       responseMinutes: isFwd ? 0 : null,
     };
-    return this.store.addQuery(row, this.config.retentionDays ?? 30) ? row : null;
+    return this.store.addQuery(row, this.config.retentionDays ?? 30, this.config.ackWindowMinutes) ? row : null;
   }
 
   async rowsForDate(dateIso?: string): Promise<{ dateIso: string; rows: BookingRow[] }> {

@@ -54,10 +54,24 @@ export class BookingStoreService {
     fs.renameSync(tmp, this.filePath);
   }
 
-  /** Insert a query row. Returns false when the message id was already recorded. */
-  addQuery(row: BookingRow, retentionDays = 30): boolean {
+  /**
+   * Insert a query row. Returns false when the message id was already recorded, or when an open/recent
+   * row already exists with the same client contact, route, and travel date.
+   */
+  addQuery(row: BookingRow, retentionDays = 30, dedupeWindowMinutes = 720): boolean {
     this.load();
     if (this.data.rows.some(r => r.id === row.id)) return false;
+    if (row.clientContact) {
+      const normPhone = row.clientContact.replace(/\D/g, '');
+      const rowTime = Date.parse(row.timestamp);
+      const dup = this.data.rows.find(r => {
+        if (!r.clientContact) return false;
+        if (r.clientContact.replace(/\D/g, '') !== normPhone) return false;
+        if (r.route !== row.route || r.travelDate !== row.travelDate) return false;
+        return Math.abs(rowTime - Date.parse(r.timestamp)) <= dedupeWindowMinutes * 60_000;
+      });
+      if (dup) return false;
+    }
     this.data.rows.push(row);
     this.pruneOlderThan(retentionDays, false);
     this.save();
@@ -180,11 +194,14 @@ export class BookingStoreService {
     attachment?: string,
   ): BookingRow {
     this.load();
-    if (STATUS_RANK[status] >= STATUS_RANK[row.status]) {
+    const alreadyAttended = row.status !== 'Pending' && row.status !== 'Forwarded' && Boolean(row.attendedBy);
+    if (STATUS_RANK[status] > STATUS_RANK[row.status] || (!alreadyAttended && STATUS_RANK[status] >= STATUS_RANK[row.status])) {
       row.status = status;
-      row.attendedBy = attendedBy;
-      row.respondedAt = at.toISOString();
-      row.responseMinutes = Math.max(0, Math.round((at.getTime() - Date.parse(row.timestamp)) / 60_000));
+      if (!alreadyAttended) {
+        row.attendedBy = attendedBy;
+        row.respondedAt = at.toISOString();
+        row.responseMinutes = Math.max(0, Math.round((at.getTime() - Date.parse(row.timestamp)) / 60_000));
+      }
       if (attachment && !row.attachment) row.attachment = attachment;
       this.save();
     }
