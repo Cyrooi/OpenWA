@@ -133,4 +133,9 @@ Call & WhatsApp 963 963 4010`;
     expect(all3.isQuery).toBe(true);
     expect(all3.teamTag).toBe('Ticketing Team, Holidays Team, Visa Team');
   });
+  it('collapses repeated multi-option OCR routes and skips payment receipts', () => {
+    const p = parseBookingText('DEL MAA\nDEL MAA\nDEL MAA\nDEL MAA fare', REF);
+    expect(p.route).toBe('Delhi (DEL) -> Chennai (MAA)');
+    expect(parseBookingText('Payment done UTR 123456789 DEL MAA', REF).isQuery).toBe(false);
+  });
 });

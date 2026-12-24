@@ -319,7 +319,12 @@ export function extractRoute(text: string): string {
   }
   // A single stray code is not a sector; require at least two distinct points.
   if (codes.length < 2) return '';
-  return codes.map(c => `${title(CODE_TO_CITY[c] || c)} (${c})`).join(' -> ');
+  // Collapse repeated multi-option flight screenshots (e.g. DEL->MAA->DEL->MAA->DEL->MAA) to DEL->MAA.
+  const uniqueCodes = new Set(codes);
+  if (codes.length > 3 && uniqueCodes.size === 2) {
+    return [codes[0], codes[1]].map(c => `${title(CODE_TO_CITY[c] || c)} (${c})`).join(' -> ');
+  }
+  return codes.slice(0, 6).map(c => `${title(CODE_TO_CITY[c] || c)} (${c})`).join(' -> ');
 }
 
 export function extractPhone(text: string): string {
@@ -385,6 +390,7 @@ const PROMO_PATTERNS: RegExp[] = [
   /\bgreetings\s+from\b/i,
   /\b(deal\s+on|today'?s?\s+deal|flash\s+(?:sale|deal)|fixed\s+departure|series\s+fare|special\s+offer|best\s+deals?|limited\s+seats?)\b/i,
   /\blive\s+pnr\b.*\binstant\s+ticket\b/i,
+  /\b(utr\s*(?:no|number)?|neft|rtgs|imps|payment\s+(?:done|received|slip|screenshot)|gpay|phonepe|paytm)\b/i,
 ];
 
 /** True for travel-agent deal broadcasts / fare sheets, which should not be extracted as client queries. */
