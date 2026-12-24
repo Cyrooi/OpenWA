@@ -196,8 +196,34 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     if (!combined && !msg.media?.filename) return null;
     const parsed = parseBookingText(combined, at);
     const attachment = msg.media?.filename || '';
+
+    // A fare/itinerary/ticket screenshot or document sent in reply to a pending query from another
+    // sender counts as attendance (Fare Given / Ticket Issued), even without an "ok" text reply.
+    const isMedia = msg.type === 'image' || msg.type === 'document';
+    const askingPrice = /\?|\b(cost|kya price|pls|please|need|looking|check|rate\s*\?|fare\s*\?)\b/i.test(body);
+    const looksLikeQuoteOrTicket =
+      /\b(baggage|terminal|cabin|check-?in|non-?stop|duration|arrival|departure|economy|pnr|e-?ticket|booking\s*ref|total\s*fare|inr)\b/i.test(
+        combined,
+      ) || /₹/.test(combined);
+    if (isMedia && !askingPrice && (looksLikeQuoteOrTicket || Boolean(msg.quotedMessage?.id))) {
+      const target = this.store.findQueryForMediaReply({
+        chatId: msg.chatId,
+        quotedMessageId: msg.quotedMessage?.id,
+        route: parsed.route,
+        sender,
+        at,
+        windowMinutes: this.config.ackWindowMinutes,
+      });
+      if (target) {
+        const mediaStatus = /\b(pnr|e-?ticket|ticket\s*issued|confirmed)\b/i.test(combined)
+          ? 'Ticket Issued'
+          : 'Fare Given';
+        return this.store.applyStatus(target, mediaStatus, sender, at);
+      }
+    }
+
     // An image/document in a tracked group with a price/quote caption is a query even if OCR found no route.
-    const mediaQuery = Boolean(attachment || ocrText) && /\b(price|fare|quote|ticket|booking)\b/i.test(body);
+    const mediaQuery = Boolean(attachment || ocrText) && /\b(price|fare|quote|ticket|booking|cost)\b/i.test(body);
     if (!parsed.isQuery && !mediaQuery) return null;
 
     const llmPatch = await this.llm?.enrich(combined, at, parsed);

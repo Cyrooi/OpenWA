@@ -251,4 +251,50 @@ describe('BookingExtractorService', () => {
     );
     expect(store.allRows().some(r => r.id === 'old1')).toBe(false);
   });
+
+  it('marks a pending query as Fare Given when another sender replies with an itinerary/fare image', async () => {
+    const store = new BookingStoreService(':memory:');
+    const email = new EmailReportService(() => ({ sendMail: () => Promise.resolve({}) }));
+    const ocrTexts = [
+      'SXR - DEL Akasa Air 7078',
+      'Srinagar Airport (SXR) to Delhi (DEL) Arrival 18:10 Baggage 15kg Terminal 1',
+    ];
+    const svc = new BookingExtractorService(
+      { register: jest.fn(), unregister: jest.fn() } as never,
+      store,
+      new ExcelReportService(),
+      email,
+      new OcrService(() => Promise.resolve(ocrTexts.shift() || '')),
+      config,
+    );
+
+    const q = await svc.handleMessage(
+      base({
+        id: 'q-akasa',
+        type: 'image',
+        body: 'Cost for Akasha',
+        contact: { name: 'Seenu Alavandhar' },
+        media: { mimetype: 'image/jpeg', data: 'ZmFrZQ==' },
+        timestamp: Date.parse('2026-12-23T16:39:00+05:30') / 1000,
+      }),
+      's1',
+    );
+    expect(q?.status).toBe('Pending');
+
+    const reply = await svc.handleMessage(
+      base({
+        id: 'r-bala',
+        type: 'image',
+        body: '',
+        contact: { name: 'RT Bala Ticketing' },
+        media: { mimetype: 'image/jpeg', data: 'ZmFrZTI=' },
+        timestamp: Date.parse('2026-12-23T16:53:00+05:30') / 1000,
+      }),
+      's1',
+    );
+    expect(reply?.status).toBe('Fare Given');
+    expect(reply?.attendedBy).toBe('RT Bala Ticketing');
+    expect(reply?.responseMinutes).toBe(14);
+    expect(store.allRows()).toHaveLength(1);
+  });
 });

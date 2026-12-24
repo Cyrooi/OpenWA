@@ -126,11 +126,58 @@ export class BookingStoreService {
         inWindow.find(r => STATUS_RANK[opts.status] > STATUS_RANK[r.status]);
     }
     if (!row) return null;
-    if (STATUS_RANK[opts.status] >= STATUS_RANK[row.status]) {
-      row.status = opts.status;
-      row.attendedBy = opts.attendedBy;
-      row.respondedAt = opts.at.toISOString();
-      row.responseMinutes = Math.max(0, Math.round((opts.at.getTime() - Date.parse(row.timestamp)) / 60_000));
+    return this.applyStatus(row, opts.status, opts.attendedBy, opts.at);
+  }
+
+  /**
+   * Find an open query from another sender in the same chat that a fare/ticket image reply belongs to.
+   */
+  findQueryForMediaReply(opts: {
+    chatId: string;
+    quotedMessageId?: string;
+    route: string;
+    sender: string;
+    at: Date;
+    windowMinutes: number;
+  }): BookingRow | null {
+    this.load();
+    if (opts.quotedMessageId) {
+      const quoted = this.data.rows.find(
+        r => r.id === opts.quotedMessageId && r.chatId === opts.chatId && r.querySentBy !== opts.sender,
+      );
+      if (quoted) return quoted;
+    }
+    const windowStart = opts.at.getTime() - opts.windowMinutes * 60_000;
+    const candidates = this.data.rows
+      .filter(
+        r =>
+          r.chatId === opts.chatId &&
+          r.querySentBy !== opts.sender &&
+          Date.parse(r.timestamp) <= opts.at.getTime() &&
+          Date.parse(r.timestamp) >= windowStart &&
+          r.status !== 'Ticket Issued',
+      )
+      .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+    if (candidates.length === 0) return null;
+
+    const replyCodes = new Set((opts.route.match(/\(([A-Z]{3})\)/g) || []).map(s => s.slice(1, 4)));
+    if (replyCodes.size > 0) {
+      const routeMatch = candidates.find(r => {
+        const qCodes = (r.route.match(/\(([A-Z]{3})\)/g) || []).map(s => s.slice(1, 4));
+        return qCodes.some(c => replyCodes.has(c));
+      });
+      if (routeMatch) return routeMatch;
+    }
+    return candidates.find(r => r.status === 'Pending') || null;
+  }
+
+  applyStatus(row: BookingRow, status: BookingStatus, attendedBy: string, at: Date): BookingRow {
+    this.load();
+    if (STATUS_RANK[status] >= STATUS_RANK[row.status]) {
+      row.status = status;
+      row.attendedBy = attendedBy;
+      row.respondedAt = at.toISOString();
+      row.responseMinutes = Math.max(0, Math.round((at.getTime() - Date.parse(row.timestamp)) / 60_000));
       this.save();
     }
     return row;
