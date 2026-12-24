@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { Message } from '../message/entities/message.entity';
 import { SessionModule } from '../session/session.module';
 import { BookingExtractorController } from './booking-extractor.controller';
 import { BookingExtractorService } from './booking-extractor.service';
@@ -10,10 +12,10 @@ import { OcrService } from './ocr.service';
 
 /**
  * Opt-in WhatsApp booking-query extractor (BOOKING_EXTRACTOR_ENABLED=true). Listens on the global
- * `message:received` hook; imports SessionModule one-directionally to resolve group display names.
+ * `message:received` hook and also polls persisted inbound messages every 30s so nothing is missed.
  */
 @Module({
-  imports: [SessionModule],
+  imports: [TypeOrmModule.forFeature([Message], 'data'), SessionModule],
   controllers: [BookingExtractorController],
   providers: [
     { provide: BookingStoreService, useFactory: () => new BookingStoreService() },

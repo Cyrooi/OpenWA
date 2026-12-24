@@ -5,6 +5,8 @@ export const CITY_TO_IATA: Record<string, string> = {
   chennai: 'MAA',
   madras: 'MAA',
   ahmedabad: 'AMD',
+  ahmdebad: 'AMD',
+  ahemdabad: 'AMD',
   amdavad: 'AMD',
   delhi: 'DEL',
   'new delhi': 'DEL',
@@ -12,9 +14,15 @@ export const CITY_TO_IATA: Record<string, string> = {
   bombay: 'BOM',
   bengaluru: 'BLR',
   bangalore: 'BLR',
+  banglore: 'BLR',
+  bengluru: 'BLR',
   hyderabad: 'HYD',
+  hydrabad: 'HYD',
   kolkata: 'CCU',
+  kolkatta: 'CCU',
   calcutta: 'CCU',
+  chennai: 'MAA',
+  chenai: 'MAA',
   jaipur: 'JAI',
   kochi: 'COK',
   cochin: 'COK',
@@ -401,7 +409,7 @@ export function isPromotionalMessage(text: string): boolean {
 }
 
 const QUERY_KEYWORDS =
-  /\b(price|fare|fares|ticket|tickets|flight|flights|booking|book|quote|quotation|refund|visa|itinerary|sector|sectors|pax|passenger|passengers|travel|trip|tour|hotel|package|call him|call her|please call|pls call|kya price|rate|rates|availability|available|direct|via|ticketing\s+team|domestic\s+ticketing|international\s+ticketing)\b/i;
+  /\b(price|fare|fares|ticket|tickets|flight|flights|booking|book|quote|quotation|refund|reissue|reschedule|charges|cancellation|date\s+change|wheelchair|wheal\s*chair|visa|itinerary|sector|sectors|pax|passenger|passengers|travel|trip|tour|hotel|package|call him|call her|please call|pls call|kya price|rate|rates|availability|available|direct|via|ticketing\s+team|domestic\s+ticketing|international\s+ticketing)\b/i;
 
 export function extractTeamTag(text: string): string {
   const tags: string[] = [];

@@ -1,6 +1,10 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import * as path from 'path';
+import { MoreThanOrEqual, Repository } from 'typeorm';
 import { createLogger } from '../../common/services/logger.service';
 import { HookManager } from '../../core/hooks/hook-manager.service';
+import { Message, MessageDirection } from '../message/entities/message.entity';
 import { SessionService } from '../session/session.service';
 import { parseBookingText, classifyAck, isPromotionalMessage, isNonTicketingTeamOnly } from './booking-parser';
 import { BookingStoreService } from './booking-store.service';
@@ -56,6 +60,10 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = createLogger('BookingExtractorService');
   private hookId: string | null = null;
   private timer: NodeJS.Timeout | null = null;
+  private syncTimer: NodeJS.Timeout | null = null;
+  private startupSyncTimer: NodeJS.Timeout | null = null;
+  private syncing = false;
+  private readonly seenMessageIds = new Set<string>();
   private readonly groupNameCache = new Map<string, string>();
   private groupCacheAt = 0;
   readonly config: BookingExtractorConfig;
@@ -69,6 +77,7 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     @Optional() @Inject('BOOKING_EXTRACTOR_CONFIG') config?: BookingExtractorConfig,
     @Optional() private readonly sessions?: SessionService,
     @Optional() private readonly llm?: LlmParserService,
+    @Optional() @InjectRepository(Message, 'data') private readonly messageRepo?: Repository<Message>,
   ) {
     this.config = config || configFromEnv();
   }
@@ -81,9 +90,12 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     if (this.config.groups.size === 0) {
       this.logger.warn('Booking extractor enabled but BOOKING_EXTRACTOR_GROUPS is empty — extracting nothing');
     }
+    for (const r of this.store.allRows()) this.seenMessageIds.add(r.id);
     this.hookId = this.hooks.register('booking-extractor', 'message:received', async ctx => {
       try {
-        await this.handleMessage(ctx.data as BookingIncomingMessage, ctx.sessionId || '');
+        const msg = ctx.data as BookingIncomingMessage;
+        if (msg?.id) this.seenMessageIds.add(msg.id);
+        await this.handleMessage(msg, ctx.sessionId || '');
       } catch (err) {
         this.logger.error(`Booking extractor failed on a message: ${String(err)}`);
       }
@@ -91,14 +103,75 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     });
     this.timer = setInterval(() => void this.maybeSendDailyReport(), 60_000);
     this.timer.unref?.();
+    if (this.messageRepo) {
+      this.startupSyncTimer = setTimeout(() => void this.syncRecentMessages(), 8_000);
+      this.startupSyncTimer.unref?.();
+      this.syncTimer = setInterval(() => void this.syncRecentMessages(), 30_000);
+      this.syncTimer.unref?.();
+    }
     this.logger.log(
-      `Booking extractor watching ${this.config.groups.size} chat(s); daily report at ${this.config.reportTime} ${this.config.timeZone}`,
+      `Booking extractor watching ${this.config.groups.size} chat(s); polling every 30s; daily report at ${this.config.reportTime} ${this.config.timeZone}`,
     );
   }
 
   onModuleDestroy(): void {
     if (this.hookId) this.hooks.unregister(this.hookId);
     if (this.timer) clearInterval(this.timer);
+    if (this.syncTimer) clearInterval(this.syncTimer);
+    if (this.startupSyncTimer) clearTimeout(this.startupSyncTimer);
+  }
+
+  /** Pull recent inbound messages from the DB every 30s so restarts/reconnects never miss queries. */
+  async syncRecentMessages(lookbackSeconds = 6 * 3600): Promise<number> {
+    if (!this.config.enabled || !this.messageRepo || this.syncing) return 0;
+    this.syncing = true;
+    let processed = 0;
+    try {
+      const since = Math.floor(Date.now() / 1000) - lookbackSeconds;
+      const rows = await this.messageRepo.find({
+        where: { direction: MessageDirection.INCOMING, timestamp: MoreThanOrEqual(since) },
+        order: { timestamp: 'ASC' },
+        take: 500,
+      });
+      for (const m of rows) {
+        const msgId = m.waMessageId || m.id;
+        if (this.seenMessageIds.has(msgId)) continue;
+        this.seenMessageIds.add(msgId);
+        if (this.seenMessageIds.size > 5000) this.seenMessageIds.clear();
+        const meta = (m.metadata || {}) as {
+          isForwarded?: boolean;
+          forwardingScore?: number;
+          quotedMessage?: { id: string; body: string };
+          notifyName?: string;
+          pushName?: string;
+        };
+        const incoming: BookingIncomingMessage = {
+          id: msgId,
+          chatId: m.chatId,
+          from: m.from,
+          author: m.author || undefined,
+          body: m.body || undefined,
+          type: m.type,
+          timestamp: Number(m.timestamp || Math.floor(Date.now() / 1000)),
+          isGroup: m.chatId.endsWith('@g.us'),
+          chatName: m.chatName || undefined,
+          contact: meta.notifyName || meta.pushName ? { pushName: meta.notifyName || meta.pushName } : undefined,
+          isForwarded: meta.isForwarded,
+          forwardingScore: meta.forwardingScore,
+          quotedMessage: meta.quotedMessage,
+          media: m.mediaPath
+            ? { mimetype: m.mediaMimetype || undefined, filename: path.basename(m.mediaPath) }
+            : undefined,
+        };
+        await this.handleMessage(incoming, m.sessionId);
+        processed += 1;
+      }
+    } catch (err) {
+      this.logger.warn(`30s message sync error: ${String(err)}`);
+    } finally {
+      this.syncing = false;
+    }
+    return processed;
   }
 
   private async resolveGroupName(chatId: string, sessionId: string, payloadName?: string): Promise<string> {

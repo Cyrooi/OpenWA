@@ -137,5 +137,10 @@ Call & WhatsApp 963 963 4010`;
     const p = parseBookingText('DEL MAA\nDEL MAA\nDEL MAA\nDEL MAA fare', REF);
     expect(p.route).toBe('Delhi (DEL) -> Chennai (MAA)');
     expect(parseBookingText('Payment done UTR 123456789 DEL MAA', REF).isQuery).toBe(false);
+
+    const typo = parseBookingText('Need 3rd jan Ahmdebad to chennai 2 tickets', REF);
+    expect(typo.isQuery).toBe(true);
+    expect(typo.route).toBe('Ahmedabad (AMD) -> Chennai (MAA)');
+    expect(typo.pax).toBe(2);
   });
 });
