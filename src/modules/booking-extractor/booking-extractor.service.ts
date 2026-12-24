@@ -2,7 +2,7 @@ import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@ne
 import { createLogger } from '../../common/services/logger.service';
 import { HookManager } from '../../core/hooks/hook-manager.service';
 import { SessionService } from '../session/session.service';
-import { parseBookingText, classifyAck } from './booking-parser';
+import { parseBookingText, classifyAck, isPromotionalMessage } from './booking-parser';
 import { BookingStoreService } from './booking-store.service';
 import { ExcelReportService, formatDate } from './excel-report.service';
 import { EmailReportService } from './email-report.service';
@@ -194,6 +194,7 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     }
     const combined = [body, ocrText].filter(Boolean).join('\n');
     if (!combined && !msg.media?.filename) return null;
+    if (isPromotionalMessage(combined)) return null;
     const parsed = parseBookingText(combined, at);
     const attachment = msg.media?.filename || '';
 

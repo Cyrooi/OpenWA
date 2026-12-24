@@ -93,4 +93,17 @@ describe('parseBookingText', () => {
     expect(p2.travelDate).toBe('2026-12-24');
     expect(p2.pax).toBe(3);
   });
+  it('ignores forwarded promotional deal broadcasts', () => {
+    const promo = `GREETINGS FROM KRISHNA TRAVELS
+DEAL ON 24 DECEMBER - 11:50
+https://krishnatravels.com/
+BANGALORE - JODHPUR
+6E INDIGO 06.30 - 09.00
+08, 09, 10, 12 JAN @9191/-
+13 JAN @9444/-
+11 JAN @9450/-
+Live PNR - Live Booking - Instant Ticket
+Call & WhatsApp 963 963 4010`;
+    expect(parseBookingText(promo, REF).isQuery).toBe(false);
+  });
 });

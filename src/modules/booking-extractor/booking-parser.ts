@@ -376,10 +376,26 @@ export function classifyAck(text: string): BookingStatus | null {
   return null;
 }
 
+const PROMO_PATTERNS: RegExp[] = [
+  /\bgreetings\s+from\b/i,
+  /\b(deal\s+on|today'?s?\s+deal|flash\s+(?:sale|deal)|fixed\s+departure|series\s+fare|special\s+offer|best\s+deals?|limited\s+seats?)\b/i,
+  /\blive\s+pnr\b.*\binstant\s+ticket\b/i,
+];
+
+/** True for travel-agent deal broadcasts / fare sheets, which should not be extracted as client queries. */
+export function isPromotionalMessage(text: string): boolean {
+  if (PROMO_PATTERNS.some(re => re.test(text))) return true;
+  const priceSlashMatches = text.match(/(?:@\s*\d{3,6}\s*\/-|\b\d{3,6}\s*\/-)/g);
+  return (priceSlashMatches?.length ?? 0) >= 3;
+}
+
 const QUERY_KEYWORDS =
   /\b(price|fare|fares|ticket|tickets|flight|flights|booking|book|quote|quotation|refund|visa|itinerary|sector|sectors|pax|passenger|passengers|travel|trip|tour|hotel|package|call him|call her|please call|pls call|kya price|rate|rates|availability|available|direct|via)\b/i;
 
 export function parseBookingText(text: string, ref: Date): ParsedBooking {
+  if (isPromotionalMessage(text)) {
+    return { route: '', travelDate: '', returnDate: '', clientContact: '', pax: null, isQuery: false, ackStatus: null };
+  }
   const route = extractRoute(text);
   const dates = extractDates(text, ref);
   const clientContact = extractPhone(text);
