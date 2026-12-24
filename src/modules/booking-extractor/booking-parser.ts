@@ -21,7 +21,6 @@ export const CITY_TO_IATA: Record<string, string> = {
   kolkata: 'CCU',
   kolkatta: 'CCU',
   calcutta: 'CCU',
-  chennai: 'MAA',
   chenai: 'MAA',
   jaipur: 'JAI',
   kochi: 'COK',
