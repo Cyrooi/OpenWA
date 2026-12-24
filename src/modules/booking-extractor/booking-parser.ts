@@ -391,21 +391,30 @@ export function isPromotionalMessage(text: string): boolean {
 }
 
 const QUERY_KEYWORDS =
-  /\b(price|fare|fares|ticket|tickets|flight|flights|booking|book|quote|quotation|refund|visa|itinerary|sector|sectors|pax|passenger|passengers|travel|trip|tour|hotel|package|call him|call her|please call|pls call|kya price|rate|rates|availability|available|direct|via)\b/i;
+  /\b(price|fare|fares|ticket|tickets|flight|flights|booking|book|quote|quotation|refund|visa|itinerary|sector|sectors|pax|passenger|passengers|travel|trip|tour|hotel|package|call him|call her|please call|pls call|kya price|rate|rates|availability|available|direct|via|ticketing\s+team|domestic\s+ticketing|international\s+ticketing)\b/i;
+
+export function extractTeamTag(text: string): string {
+  if (/\bdomestic\s+ticketing(?:\s+team)?\b/i.test(text)) return 'Domestic Ticketing Team';
+  if (/\binternational\s+ticketing(?:\s+team)?\b/i.test(text)) return 'International Ticketing Team';
+  if (/(?:^|\s)@?ticketing\s+team\b/i.test(text)) return 'Ticketing Team';
+  return '';
+}
 
 export function parseBookingText(text: string, ref: Date): ParsedBooking {
   if (isPromotionalMessage(text)) {
-    return { route: '', travelDate: '', returnDate: '', clientContact: '', pax: null, isQuery: false, ackStatus: null };
+    return { route: '', travelDate: '', returnDate: '', clientContact: '', pax: null, teamTag: '', isQuery: false, ackStatus: null };
   }
   const route = extractRoute(text);
   const dates = extractDates(text, ref);
   const clientContact = extractPhone(text);
   const pax = extractPax(text);
+  const teamTag = extractTeamTag(text);
   const ackStatus = classifyAck(text);
   const hasKeyword = QUERY_KEYWORDS.test(text);
   const isQuery =
     !ackStatus &&
     (route !== '' ||
+      teamTag !== '' ||
       (dates.length > 0 && hasKeyword) ||
       (clientContact !== '' && hasKeyword) ||
       (pax !== null && hasKeyword));
@@ -415,6 +424,7 @@ export function parseBookingText(text: string, ref: Date): ParsedBooking {
     returnDate: dates[1] || '',
     clientContact,
     pax,
+    teamTag,
     isQuery,
     ackStatus,
   };

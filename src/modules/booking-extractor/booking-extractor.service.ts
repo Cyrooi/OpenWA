@@ -245,6 +245,7 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
       travelDate: llmPatch?.travelDate || parsed.travelDate,
       returnDate: llmPatch?.returnDate || parsed.returnDate,
       pax: llmPatch?.pax ?? parsed.pax,
+      teamTag: parsed.teamTag || '',
       queryDetails: body,
       ocrText,
       attachment,

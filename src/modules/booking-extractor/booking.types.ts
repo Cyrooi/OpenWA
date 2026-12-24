@@ -14,6 +14,7 @@ export interface BookingRow {
   travelDate: string;
   returnDate: string;
   pax: number | null;
+  teamTag?: string;
   queryDetails: string;
   ocrText: string;
   attachment: string;
@@ -29,6 +30,7 @@ export interface ParsedBooking {
   returnDate: string;
   clientContact: string;
   pax: number | null;
+  teamTag?: string;
   isQuery: boolean;
   ackStatus: BookingStatus | null;
 }

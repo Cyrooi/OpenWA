@@ -1861,6 +1861,7 @@ export interface BookingExtractorRow {
   travelDate: string;
   returnDate: string;
   pax: number | null;
+  teamTag?: string;
   queryDetails: string;
   ocrText: string;
   attachment: string;

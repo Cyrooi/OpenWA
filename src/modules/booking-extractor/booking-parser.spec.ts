@@ -106,4 +106,18 @@ Live PNR - Live Booking - Instant Ticket
 Call & WhatsApp 963 963 4010`;
     expect(parseBookingText(promo, REF).isQuery).toBe(false);
   });
+  it('captures ticketing team mentions with queries', () => {
+    const p1 = parseBookingText('9442626871\nDomestic ticketing team pls call', REF);
+    expect(p1.isQuery).toBe(true);
+    expect(p1.teamTag).toBe('Domestic Ticketing Team');
+    expect(p1.clientContact).toBe('+91 94426 26871');
+
+    const p2 = parseBookingText('7200569916- @ticketing team, pls call', REF);
+    expect(p2.isQuery).toBe(true);
+    expect(p2.teamTag).toBe('Ticketing Team');
+
+    const p3 = parseBookingText('International ticketing team please check DEL-LHR', REF);
+    expect(p3.isQuery).toBe(true);
+    expect(p3.teamTag).toBe('International Ticketing Team');
+  });
 });
