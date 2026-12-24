@@ -130,6 +130,102 @@ describe('BookingExtractorService', () => {
     expect(row?.groupName).toBe('Any Group');
   });
 
+  it('tracks 1-on-1 direct chats (DMs) when includeDms is enabled with *', async () => {
+    const { svc } = makeService('', {
+      groups: new Map([['*', '*']]),
+      includeDms: true,
+    });
+    const dm1 = await svc.handleMessage(
+      base({
+        id: 'dm1',
+        chatId: '919000000099@c.us',
+        isGroup: false,
+        contact: { pushName: 'Manan Bhaiya' },
+        body: 'Chennai Mumbai 21st 22nd 23rd best 3 flights bhej',
+      }),
+      's1',
+    );
+    expect(dm1).not.toBeNull();
+    expect(dm1?.groupName).toBe('Direct: Manan Bhaiya');
+    expect(dm1?.route).toBe('Chennai (MAA) -> Mumbai (BOM)');
+
+    const dm2 = await svc.handleMessage(
+      base({
+        id: 'dm2',
+        chatId: '919003059999@c.us',
+        isGroup: false,
+        from: '919003059999@c.us',
+        author: undefined,
+        contact: undefined,
+        body: 'need rates for chennai to colombo feb 11th ( Srilankan) and rerurn colombo to udaipur (14th feb)',
+      }),
+      's1',
+    );
+    expect(dm2).not.toBeNull();
+    expect(dm2?.route).toBe('Chennai (MAA) -> Colombo (CMB) -> Udaipur (UDR)');
+    expect(dm2?.travelDate).toBe('2027-02-11');
+    expect(dm2?.returnDate).toBe('2027-02-14');
+  });
+
+  it('marks group query as Fare Given and backfills route when outgoing DM fare is sent to client number', async () => {
+    const { svc, store } = makeService(
+      'Chennai - Chennai Airport (MAA) to Ahmedabad - Ahmedabad Airport (AMD)\n26 Dec 2026 Economy',
+      { ocrEnabled: true },
+    );
+
+    // 1. Someone drops client number in the tracked group
+    const groupQuery = await svc.handleMessage(
+      base({
+        id: 'g-phone-1',
+        chatId: GROUP_ID,
+        body: '+91 98410 10077',
+      }),
+      's1',
+    );
+    expect(groupQuery?.status).toBe('Pending');
+    expect(groupQuery?.clientContact).toBe('+91 98410 10077');
+
+    // 2. Our own account sends the fare screenshot in 1-on-1 DM to +91 98410 10077
+    const updated = await svc.handleOutgoingMessage(
+      base({
+        id: 'dm-out-1',
+        chatId: '919841010077@c.us',
+        isGroup: false,
+        type: 'image',
+        body: 'Normal Fare Indigo Cancellation Charges:\nBefore 24 hours of departure: INR 4600',
+        media: { data: 'base64img', mimetype: 'image/jpeg' },
+      }),
+      's1',
+    );
+    expect(updated?.id).toBe('g-phone-1');
+    expect(updated?.status).toBe('Fare Given');
+    expect(updated?.route).toBe('Chennai (MAA) -> Ahmedabad (AMD)');
+    expect(store.allRows()).toHaveLength(1);
+  });
+
+  it('records standalone outgoing DM fare quote as Fare Given when no prior query exists', async () => {
+    const { svc, store } = makeService(
+      'Chennai - Chennai Airport (MAA) to Ahmedabad - Ahmedabad Airport (AMD)\n26 Dec 2026',
+      { ocrEnabled: true },
+    );
+
+    const row = await svc.handleOutgoingMessage(
+      base({
+        id: 'dm-out-2',
+        chatId: '919841010077@c.us',
+        isGroup: false,
+        type: 'image',
+        body: 'Normal Fare Indigo Cancellation Charges:\nINR 4600',
+        media: { data: 'base64img', mimetype: 'image/jpeg' },
+      }),
+      's1',
+    );
+    expect(row?.status).toBe('Fare Given');
+    expect(row?.clientContact).toBe('+91 98410 10077');
+    expect(row?.route).toBe('Chennai (MAA) -> Ahmedabad (AMD)');
+    expect(store.allRows()).toHaveLength(1);
+  });
+
   it('skips groups listed in excludedGroups even when BOOKING_EXTRACTOR_GROUPS is *', async () => {
     const { svc } = makeService('', {
       groups: new Map([['*', '*']]),

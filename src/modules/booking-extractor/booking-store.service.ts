@@ -186,6 +186,65 @@ export class BookingStoreService {
     return candidates.find(r => r.status === 'Pending' || r.status === 'Forwarded') || candidates[0] || null;
   }
 
+  /**
+   * Find an open query across any chat whose clientContact matches the given 10-digit phone number.
+   */
+  findQueryByClientContact(opts: {
+    clientContactDigits: string;
+    route: string;
+    at: Date;
+    windowMinutes: number;
+  }): BookingRow | null {
+    if (!opts.clientContactDigits) return null;
+    this.load();
+    const windowStart = opts.at.getTime() - opts.windowMinutes * 60_000;
+    const candidates = this.data.rows
+      .filter(r => {
+        const digits = (r.clientContact || '').replace(/\D/g, '').slice(-10);
+        if (!digits || digits !== opts.clientContactDigits) return false;
+        const ts = Date.parse(r.timestamp);
+        return ts <= opts.at.getTime() && ts >= windowStart && r.status !== 'Ticket Issued';
+      })
+      .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+    if (candidates.length === 0) return null;
+
+    const replyCodes = new Set((opts.route.match(/\(([A-Z]{3})\)/g) || []).map(s => s.slice(1, 4)));
+    if (replyCodes.size > 0) {
+      const routeMatch = candidates.find(r => {
+        const qCodes = (r.route.match(/\(([A-Z]{3})\)/g) || []).map(s => s.slice(1, 4));
+        return qCodes.some(c => replyCodes.has(c));
+      });
+      if (routeMatch) return routeMatch;
+    }
+    return candidates.find(r => r.status === 'Pending' || r.status === 'Forwarded') || candidates[0] || null;
+  }
+
+  /** Backfill missing route/dates/OCR on an existing query from a follow-up fare quote. */
+  enrichMissingFields(
+    row: BookingRow,
+    patch: { route?: string; travelDate?: string; returnDate?: string; ocrText?: string },
+  ): void {
+    this.load();
+    let changed = false;
+    if (!row.route && patch.route) {
+      row.route = patch.route;
+      changed = true;
+    }
+    if (!row.travelDate && patch.travelDate) {
+      row.travelDate = patch.travelDate;
+      changed = true;
+    }
+    if (!row.returnDate && patch.returnDate) {
+      row.returnDate = patch.returnDate;
+      changed = true;
+    }
+    if (!row.ocrText && patch.ocrText) {
+      row.ocrText = patch.ocrText;
+      changed = true;
+    }
+    if (changed) this.save();
+  }
+
   applyStatus(
     row: BookingRow,
     status: BookingStatus,

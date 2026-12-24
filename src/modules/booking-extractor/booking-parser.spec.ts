@@ -143,4 +143,63 @@ Call & WhatsApp 963 963 4010`;
     expect(typo.route).toBe('Ahmedabad (AMD) -> Chennai (MAA)');
     expect(typo.pax).toBe(2);
   });
+  it('ignores holiday tour day-by-day itineraries while keeping real flight queries', () => {
+    const tourItinerary = `*Day 5 – Friday, 25th December 2026*
+
+18:30 hrs – Start from Park Hotel Hong Kong and head towards meeting point for the Panoramic Night Tour of Kowloon by Open top Bus.
+Reach the meeting point by 18:45
+12mins walk from the hotel (800m) - https://maps.app.goo.gl/TaoYmpT1sEc1gw118
+1-hour panoramic night tour of Kowloon aboard an open-top, double-decker bus.
+Overnight stay in Hong Kong`;
+    expect(parseBookingText(tourItinerary, REF).isQuery).toBe(false);
+
+    const q1 = parseBookingText('Chennai to Ahmedabad\n25/12/2026\n26/12/2026\n27/12/2026\nLow price', REF);
+    expect(q1.isQuery).toBe(true);
+    expect(q1.route).toBe('Chennai (MAA) -> Ahmedabad (AMD)');
+
+    const q2 = parseBookingText('Ticketing Team pls call', REF);
+    expect(q2.isQuery).toBe(true);
+    expect(q2.teamTag).toBe('Ticketing Team');
+  });
+  it('ignores airline portal payment status and DGCA/group cancellation email screenshots', () => {
+    const portalOcr = `IndiGo
++ RETRIEVE ANOTHER BOOKING
+Your Itinerary
+We are continuously checking the status of your payrnent. we request you to not make multiple payment and wait for few minutes till the status is updated.
+Don't worry, in case the payment fails your bank will automatically refund money to your account.
+MAA-HYD 27-Feb-2027
+Need help with your booking?`;
+    expect(parseBookingText(portalOcr, REF).isQuery).toBe(false);
+
+    const dgcaEmail = `Since the cancellation request is within 24 hours of issuance, kindly cancel the group under the applicable DGCA guidelines with nil charges.
+Group Details:
+PNR: WDOQTY
+MAA-HYD 6E-203 27-Feb-2027 07:15-08:35 99
+Approved Adult Fare: 210,149
+Kindly confi the cancelation`;
+    expect(parseBookingText(dgcaEmail, REF).isQuery).toBe(false);
+  });
+  it('extracts standalone client phone numbers and real group queries from chat screenshots', () => {
+    const phone1 = parseBookingText('+91 98413 27274', REF);
+    expect(phone1.isQuery).toBe(true);
+    expect(phone1.clientContact).toBe('+91 98413 27274');
+
+    const phone2 = parseBookingText('+919600142916', REF);
+    expect(phone2.isQuery).toBe(true);
+    expect(phone2.clientContact).toBe('+91 96001 42916');
+
+    const multiSector = parseBookingText('-------\n8668064306\nsunday\nmaa jdh/udr 5pax', REF);
+    expect(multiSector.isQuery).toBe(true);
+    expect(multiSector.clientContact).toBe('+91 86680 64306');
+    expect(multiSector.route).toBe('Chennai (MAA) -> Jodhpur (JDH) -> Udaipur (UDR)');
+    expect(multiSector.pax).toBe(5);
+
+    const wheelchair = parseBookingText('Bhawarlal jain\nUgamdevi jain\n70and 72years\nWheal chair for both\n3rd jan\nJain food', REF);
+    expect(wheelchair.isQuery).toBe(true);
+    expect(wheelchair.travelDate).toBe('2027-01-03');
+
+    const boardingPass = parseBookingText('Send\n• Hydrabad-Udaipur\n• Udaipur - chennai\nBoarding pass', REF);
+    expect(boardingPass.isQuery).toBe(true);
+    expect(boardingPass.route).toBe('Hyderabad (HYD) -> Udaipur (UDR) -> Chennai (MAA)');
+  });
 });

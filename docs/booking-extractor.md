@@ -34,6 +34,8 @@ Only chats in the allowlist are read (or all WhatsApp groups when `BOOKING_EXTRA
    BOOKING_EXTRACTOR_ENABLED=true
    # chatId=Display Name, comma-separated, or * to track all WhatsApp groups (excluding personal DMs).
    BOOKING_EXTRACTOR_GROUPS=*
+   # Optional: set true to also extract queries from 1-on-1 Direct Chats (DMs) when BOOKING_EXTRACTOR_GROUPS=*
+   BOOKING_EXTRACTOR_INCLUDE_DMS=false
    # Optional: comma-separated chatIds (@g.us) or group names to exclude even when BOOKING_EXTRACTOR_GROUPS=*
    BOOKING_EXTRACTOR_EXCLUDE_GROUPS=
    # Optional: keep extracted rows for N days (default 30; 0 = keep all)

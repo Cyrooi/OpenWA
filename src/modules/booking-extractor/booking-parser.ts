@@ -407,8 +407,38 @@ export function isPromotionalMessage(text: string): boolean {
   return (priceSlashMatches?.length ?? 0) >= 3;
 }
 
+const PORTAL_OR_INTERNAL_PATTERNS: RegExp[] = [
+  /\bretrieve\s+another\s+booking\b/i,
+  /\bcontinuously\s+checking\s+the\s+status\s+of\s+your\s+pay[mr]ent\b/i,
+  /\bnot\s+make\s+multiple\s+payment/i,
+  /\bbank\s+will\s+automatically\s+refund\s+money\b/i,
+  /\bneed\s+help\s+with\s+your\s+booking\b/i,
+  /\bwithin\s+24\s+hours\s+of\s+issuance\b/i,
+  /\bdgca\s+guidelines\b/i,
+  /\bunable\s+to\s+operate\s+the\s+group\b/i,
+  /\bapproved\s+adult\s+fare\b/i,
+  /\bkindly\s+confi(?:rm)?\s+the\s+cancel+ation\b/i,
+];
+
+/** True for airline portal status pages or internal airline/DGCA email screenshots, not client queries. */
+export function isPortalOrInternalNotice(text: string): boolean {
+  return PORTAL_OR_INTERNAL_PATTERNS.some(re => re.test(text));
+}
+
+/** True for day-by-day holiday/sightseeing tour itineraries (not flight-booking queries). */
+export function isTourItinerary(text: string): boolean {
+  const hasDayHeader = /^\s*\*?day\s+\d+\s*[-–—:]/im.test(text);
+  const hasOvernightStay = /\bovernight\s+stay\s+(?:in|at)\b/i.test(text);
+  const hasSightseeing =
+    /\b(?:panoramic\s+(?:night\s+)?tour|night\s+tour|city\s+tour|guided\s+tour|sightseeing|meeting\s+point|open[- ]top[,\s]+double[- ]decker\s+bus)\b/i.test(
+      text,
+    );
+  const hasFlightAsk = /\b(?:flight|flights|ticket|tickets|fare|fares|pnr|ticketing\s+team)\b/i.test(text);
+  return hasDayHeader || hasOvernightStay || (hasSightseeing && !hasFlightAsk);
+}
+
 const QUERY_KEYWORDS =
-  /\b(price|fare|fares|ticket|tickets|flight|flights|booking|book|quote|quotation|refund|reissue|reschedule|charges|cancellation|date\s+change|wheelchair|wheal\s*chair|visa|itinerary|sector|sectors|pax|passenger|passengers|travel|trip|tour|hotel|package|call him|call her|please call|pls call|kya price|rate|rates|availability|available|direct|via|ticketing\s+team|domestic\s+ticketing|international\s+ticketing)\b/i;
+  /\b(price|fare|fares|ticket|tickets|flight|flights|booking|book|quote|quotation|refund|reissue|reschedule|charges|cancellation|date\s+change|wheelchair|wheal\s*chair|boarding\s+pass|sector|sectors|pax|passenger|passengers|travel|call|call him|call her|please call|pls call|kya price|rate|rates|availability|available|direct|via|ticketing\s+team|domestic\s+ticketing|international\s+ticketing)\b/i;
 
 export function extractTeamTag(text: string): string {
   const tags: string[] = [];
@@ -429,7 +459,12 @@ export function isNonTicketingTeamOnly(text: string): boolean {
 }
 
 export function parseBookingText(text: string, ref: Date): ParsedBooking {
-  if (isPromotionalMessage(text) || isNonTicketingTeamOnly(text)) {
+  if (
+    isPromotionalMessage(text) ||
+    isNonTicketingTeamOnly(text) ||
+    isTourItinerary(text) ||
+    isPortalOrInternalNotice(text)
+  ) {
     return { route: '', travelDate: '', returnDate: '', clientContact: '', pax: null, teamTag: '', isQuery: false, ackStatus: null };
   }
   const route = extractRoute(text);
@@ -439,10 +474,13 @@ export function parseBookingText(text: string, ref: Date): ParsedBooking {
   const teamTag = extractTeamTag(text);
   const ackStatus = classifyAck(text);
   const hasKeyword = QUERY_KEYWORDS.test(text);
+  const wordCount = text.trim().split(/\s+/).filter(Boolean).length;
+  const isStandaloneContact = clientContact !== '' && wordCount <= 6;
   const isQuery =
     !ackStatus &&
     (route !== '' ||
       teamTag !== '' ||
+      isStandaloneContact ||
       (dates.length > 0 && hasKeyword) ||
       (clientContact !== '' && hasKeyword) ||
       (pax !== null && hasKeyword));

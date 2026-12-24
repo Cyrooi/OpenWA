@@ -6,13 +6,21 @@ import { createLogger } from '../../common/services/logger.service';
 import { HookManager } from '../../core/hooks/hook-manager.service';
 import { Message, MessageDirection } from '../message/entities/message.entity';
 import { SessionService } from '../session/session.service';
-import { parseBookingText, classifyAck, isPromotionalMessage, isNonTicketingTeamOnly } from './booking-parser';
+import {
+  parseBookingText,
+  classifyAck,
+  extractPhone,
+  isPromotionalMessage,
+  isNonTicketingTeamOnly,
+  isTourItinerary,
+  isPortalOrInternalNotice,
+} from './booking-parser';
 import { BookingStoreService } from './booking-store.service';
 import { ExcelReportService, formatDate } from './excel-report.service';
 import { EmailReportService } from './email-report.service';
 import { LlmParserService } from './llm-parser.service';
 import { OcrService } from './ocr.service';
-import { BookingIncomingMessage, BookingRow } from './booking.types';
+import { BookingIncomingMessage, BookingRow, BookingStatus } from './booking.types';
 
 export interface BookingExtractorConfig {
   enabled: boolean;
@@ -20,6 +28,8 @@ export interface BookingExtractorConfig {
   groups: Map<string, string>;
   /** chatIds or group names to exclude even when BOOKING_EXTRACTOR_GROUPS=* is set. */
   excludedGroups?: Set<string>;
+  /** When true alongside BOOKING_EXTRACTOR_GROUPS=*, also extract queries from 1-on-1 Direct Chats (DMs). */
+  includeDms?: boolean;
   timeZone: string;
   reportTime: string; // HH:MM in timeZone
   ackWindowMinutes: number;
@@ -47,6 +57,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): BookingExtr
     enabled: env.BOOKING_EXTRACTOR_ENABLED === 'true',
     groups,
     excludedGroups,
+    includeDms: env.BOOKING_EXTRACTOR_INCLUDE_DMS === 'true',
     timeZone: env.BOOKING_REPORT_TIMEZONE || 'Asia/Kolkata',
     reportTime: env.BOOKING_REPORT_TIME || '20:00',
     ackWindowMinutes: Number(env.BOOKING_ACK_WINDOW_MINUTES || 720),
@@ -59,6 +70,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): BookingExtr
 export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = createLogger('BookingExtractorService');
   private hookId: string | null = null;
+  private sentHookId: string | null = null;
   private timer: NodeJS.Timeout | null = null;
   private syncTimer: NodeJS.Timeout | null = null;
   private startupSyncTimer: NodeJS.Timeout | null = null;
@@ -101,6 +113,16 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
       }
       return { continue: true };
     });
+    this.sentHookId = this.hooks.register('booking-extractor-sent', 'message:sent', async ctx => {
+      try {
+        const msg = ctx.data as BookingIncomingMessage;
+        if (msg?.id) this.seenMessageIds.add(msg.id);
+        await this.handleOutgoingMessage(msg, ctx.sessionId || '');
+      } catch (err) {
+        this.logger.error(`Booking extractor failed on an outgoing message: ${String(err)}`);
+      }
+      return { continue: true };
+    });
     this.timer = setInterval(() => void this.maybeSendDailyReport(), 60_000);
     this.timer.unref?.();
     if (this.messageRepo) {
@@ -116,6 +138,7 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
 
   onModuleDestroy(): void {
     if (this.hookId) this.hooks.unregister(this.hookId);
+    if (this.sentHookId) this.hooks.unregister(this.sentHookId);
     if (this.timer) clearInterval(this.timer);
     if (this.syncTimer) clearInterval(this.syncTimer);
     if (this.startupSyncTimer) clearTimeout(this.startupSyncTimer);
@@ -129,7 +152,7 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     try {
       const since = Math.floor(Date.now() / 1000) - lookbackSeconds;
       const rows = await this.messageRepo.find({
-        where: { direction: MessageDirection.INCOMING, timestamp: MoreThanOrEqual(since) },
+        where: { timestamp: MoreThanOrEqual(since) },
         order: { timestamp: 'ASC' },
         take: 500,
       });
@@ -163,7 +186,11 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
             ? { mimetype: m.mediaMimetype || undefined, filename: path.basename(m.mediaPath) }
             : undefined,
         };
-        await this.handleMessage(incoming, m.sessionId);
+        if (m.direction === MessageDirection.OUTGOING) {
+          await this.handleOutgoingMessage(incoming, m.sessionId);
+        } else {
+          await this.handleMessage(incoming, m.sessionId);
+        }
         processed += 1;
       }
     } catch (err) {
@@ -218,8 +245,10 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     if (this.config.groups.has(msg.chatId)) return this.config.groups.get(msg.chatId) as string;
     const payloadName = resolvedName || msg.groupName || msg.chatName;
     if (payloadName && this.config.groups.has(payloadName)) return payloadName;
-    if (this.config.groups.has('*') && (msg.isGroup || msg.chatId.endsWith('@g.us'))) {
-      return payloadName || msg.chatId;
+    if (this.config.groups.has('*')) {
+      const isGroup = msg.isGroup || msg.chatId.endsWith('@g.us');
+      if (isGroup) return payloadName || msg.chatId;
+      if (this.config.includeDms) return payloadName || this.senderName(msg) || 'Direct chat';
     }
     return null;
   }
@@ -267,7 +296,14 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     }
     const combined = [body, ocrText].filter(Boolean).join('\n');
     if (!combined && !msg.media?.filename) return null;
-    if (isPromotionalMessage(combined) || isNonTicketingTeamOnly(combined)) return null;
+    if (
+      isPromotionalMessage(combined) ||
+      isNonTicketingTeamOnly(combined) ||
+      isTourItinerary(combined) ||
+      isPortalOrInternalNotice(combined)
+    ) {
+      return null;
+    }
     const parsed = parseBookingText(combined, at);
     const attachment = msg.media?.filename || '';
 
@@ -310,7 +346,7 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
       id: msg.id,
       sessionId,
       chatId: msg.chatId,
-      groupName: isGroup ? tracked : 'Direct chat',
+      groupName: isGroup ? tracked : tracked && tracked !== msg.chatId ? `Direct: ${tracked}` : 'Direct chat',
       timestamp: at.toISOString(),
       querySentBy: sender,
       clientContact: llmPatch?.clientContact || parsed.clientContact,
@@ -326,6 +362,103 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
       status: isFwd ? 'Forwarded' : 'Pending',
       respondedAt: isFwd ? at.toISOString() : '',
       responseMinutes: isFwd ? 0 : null,
+    };
+    return this.store.addQuery(row, this.config.retentionDays ?? 30, this.config.ackWindowMinutes) ? row : null;
+  }
+
+  /**
+   * Handle outbound fare quotes / ticket PDFs sent by our own account (in a group or 1-on-1 DM).
+   * Matches any open query in the same chat or across chats by client phone number, marks it
+   * `Fare Given` / `Ticket Issued` (backfilling missing route/date), or records a `Fare Given` row.
+   */
+  async handleOutgoingMessage(msg: BookingIncomingMessage, sessionId: string): Promise<BookingRow | null> {
+    if (!this.config.enabled || !msg || !msg.chatId || msg.type === 'revoked') return null;
+    const at = new Date((msg.timestamp || Date.now() / 1000) * 1000);
+    const body = (msg.body || '').trim();
+    const attachment = msg.media?.filename || '';
+
+    let ocrText = '';
+    if (this.config.ocrEnabled && msg.type === 'image' && msg.media?.data) {
+      ocrText = await this.ocr.extractText(msg.media.data);
+    }
+    const combined = [body, ocrText].filter(Boolean).join('\n');
+    if (!combined && !attachment) return null;
+    if (isPortalOrInternalNotice(combined) || isTourItinerary(combined)) return null;
+
+    const isRtTicketPdf = /\bRT\d+[A-Z0-9]*\.pdf\b/i.test(attachment);
+    const looksLikeFareOrTicket =
+      isRtTicketPdf ||
+      /\b(normal\s+fare|special\s+fare|cancellation\s+charges|baggage|terminal|cabin|check-?in|non-?stop|duration|arrival|departure|economy|pnr|e-?ticket|booking\s*ref|total\s*fare|inr)\b/i.test(
+        combined,
+      ) ||
+      /₹/.test(combined);
+    if (!looksLikeFareOrTicket) return null;
+
+    const parsed = parseBookingText(combined, at);
+    const status: BookingStatus =
+      isRtTicketPdf || /\b(pnr|e-?ticket|ticket\s*issued|confirmed)\b/i.test(combined)
+        ? 'Ticket Issued'
+        : 'Fare Given';
+
+    const isGroup = msg.isGroup || msg.chatId.endsWith('@g.us');
+    const dmRaw = !isGroup ? msg.chatId.replace(/@.*$/, '') : '';
+    const dmPhone = dmRaw ? extractPhone(dmRaw) : '';
+    const dmDigits = dmRaw.replace(/\D/g, '').slice(-10);
+
+    const sameChatTarget = this.store.findQueryForMediaReply({
+      chatId: msg.chatId,
+      quotedMessageId: msg.quotedMessage?.id,
+      route: parsed.route,
+      sender: '__self__',
+      at,
+      windowMinutes: this.config.ackWindowMinutes,
+    });
+    const crossChatTarget =
+      !sameChatTarget && dmDigits.length === 10
+        ? this.store.findQueryByClientContact({
+            clientContactDigits: dmDigits,
+            route: parsed.route,
+            at,
+            windowMinutes: this.config.ackWindowMinutes,
+          })
+        : null;
+    const target = sameChatTarget || crossChatTarget;
+    if (target) {
+      this.store.enrichMissingFields(target, {
+        route: parsed.route,
+        travelDate: parsed.travelDate,
+        returnDate: parsed.returnDate,
+        ocrText,
+      });
+      return this.store.applyStatus(target, status, 'Self / Team', at, attachment || undefined);
+    }
+
+    const resolvedName = isGroup
+      ? await this.resolveGroupName(msg.chatId, sessionId, msg.groupName || msg.chatName)
+      : msg.chatName || dmPhone || 'Direct chat';
+    const tracked = this.trackedName(msg, resolvedName);
+    if (isGroup && tracked === null) return null;
+
+    const row: BookingRow = {
+      id: msg.id,
+      sessionId,
+      chatId: msg.chatId,
+      groupName: isGroup ? tracked || resolvedName : msg.chatName ? `Direct: ${msg.chatName}` : 'Direct chat',
+      timestamp: at.toISOString(),
+      querySentBy: msg.chatName || dmPhone || 'Direct',
+      clientContact: dmPhone || parsed.clientContact,
+      route: parsed.route,
+      travelDate: parsed.travelDate,
+      returnDate: parsed.returnDate,
+      pax: parsed.pax,
+      teamTag: parsed.teamTag || '',
+      queryDetails: body,
+      ocrText,
+      attachment,
+      attendedBy: 'Self / Team',
+      status,
+      respondedAt: at.toISOString(),
+      responseMinutes: 0,
     };
     return this.store.addQuery(row, this.config.retentionDays ?? 30, this.config.ackWindowMinutes) ? row : null;
   }
