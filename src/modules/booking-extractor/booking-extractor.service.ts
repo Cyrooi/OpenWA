@@ -197,14 +197,17 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     const parsed = parseBookingText(combined, at);
     const attachment = msg.media?.filename || '';
 
-    // A fare/itinerary/ticket screenshot or document sent in reply to a pending query from another
-    // sender counts as attendance (Fare Given / Ticket Issued), even without an "ok" text reply.
+    // A fare/itinerary/ticket screenshot or Roundtrip ticket PDF (e.g. RT24HL0045.pdf) sent in reply
+    // to an open query from another sender counts as attendance (Fare Given / Ticket Issued).
     const isMedia = msg.type === 'image' || msg.type === 'document';
+    const isRtTicketPdf = /\bRT\d+[A-Z0-9]*\.pdf\b/i.test(attachment);
     const askingPrice = /\?|\b(cost|kya price|pls|please|need|looking|check|rate\s*\?|fare\s*\?)\b/i.test(body);
     const looksLikeQuoteOrTicket =
+      isRtTicketPdf ||
       /\b(baggage|terminal|cabin|check-?in|non-?stop|duration|arrival|departure|economy|pnr|e-?ticket|booking\s*ref|total\s*fare|inr)\b/i.test(
         combined,
-      ) || /₹/.test(combined);
+      ) ||
+      /₹/.test(combined);
     if (isMedia && !askingPrice && (looksLikeQuoteOrTicket || Boolean(msg.quotedMessage?.id))) {
       const target = this.store.findQueryForMediaReply({
         chatId: msg.chatId,
@@ -215,10 +218,11 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
         windowMinutes: this.config.ackWindowMinutes,
       });
       if (target) {
-        const mediaStatus = /\b(pnr|e-?ticket|ticket\s*issued|confirmed)\b/i.test(combined)
-          ? 'Ticket Issued'
-          : 'Fare Given';
-        return this.store.applyStatus(target, mediaStatus, sender, at);
+        const mediaStatus =
+          isRtTicketPdf || /\b(pnr|e-?ticket|ticket\s*issued|confirmed)\b/i.test(combined)
+            ? 'Ticket Issued'
+            : 'Fare Given';
+        return this.store.applyStatus(target, mediaStatus, sender, at, attachment || undefined);
       }
     }
 

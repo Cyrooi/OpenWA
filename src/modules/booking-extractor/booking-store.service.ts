@@ -168,16 +168,23 @@ export class BookingStoreService {
       });
       if (routeMatch) return routeMatch;
     }
-    return candidates.find(r => r.status === 'Pending') || null;
+    return candidates.find(r => r.status === 'Pending') || candidates[0] || null;
   }
 
-  applyStatus(row: BookingRow, status: BookingStatus, attendedBy: string, at: Date): BookingRow {
+  applyStatus(
+    row: BookingRow,
+    status: BookingStatus,
+    attendedBy: string,
+    at: Date,
+    attachment?: string,
+  ): BookingRow {
     this.load();
     if (STATUS_RANK[status] >= STATUS_RANK[row.status]) {
       row.status = status;
       row.attendedBy = attendedBy;
       row.respondedAt = at.toISOString();
       row.responseMinutes = Math.max(0, Math.round((at.getTime() - Date.parse(row.timestamp)) / 60_000));
+      if (attachment && !row.attachment) row.attachment = attachment;
       this.save();
     }
     return row;

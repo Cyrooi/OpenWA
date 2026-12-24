@@ -296,5 +296,20 @@ describe('BookingExtractorService', () => {
     expect(reply?.attendedBy).toBe('RT Bala Ticketing');
     expect(reply?.responseMinutes).toBe(14);
     expect(store.allRows()).toHaveLength(1);
+
+    const ticket = await svc.handleMessage(
+      base({
+        id: 't-bala',
+        type: 'document',
+        body: '',
+        contact: { name: 'RT Bala Ticketing' },
+        media: { mimetype: 'application/pdf', filename: 'RT24HL0045.pdf' },
+        timestamp: Date.parse('2026-12-23T17:46:00+05:30') / 1000,
+      }),
+      's1',
+    );
+    expect(ticket?.status).toBe('Ticket Issued');
+    expect(ticket?.attachment).toBe('RT24HL0045.pdf');
+    expect(store.allRows()).toHaveLength(1);
   });
 });
