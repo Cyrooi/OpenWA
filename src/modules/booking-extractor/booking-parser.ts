@@ -348,17 +348,17 @@ export function extractPax(text: string): number | null {
 const ACK_PATTERNS: Array<{ status: BookingStatus; re: RegExp }> = [
   {
     status: 'Ticket Issued',
-    re: /\b(ticket|tickets|pnr)\s+(issued|done|booked|confirmed)\b|\bissued\s+(the\s+)?ticket\b/,
+    re: /\b(ticket|tickets|pnr)\s+(issued|done|booked|confirmed|generated)\b|\bissued\s+(the\s+)?ticket\b/,
   },
   {
     status: 'Fare Given',
-    re: /\b(fare|fares|rate|rates|price|prices|quote|quotation)\s+(given|shared|sent|updated)\b|\bgiven\s+(the\s+)?(fare|rates?|price)\b/,
+    re: /\b(fare|fares|rate|rates|price|prices|quote|quotation|cost)\s+(given|shared|sent|updated)\b|\bgiven\s+(the\s+)?(fare|fares|rates?|price)\b/,
   },
-  { status: 'Spoken', re: /\b(spoken|spoke|called|calling|talked|discussed)\b/ },
+  { status: 'Spoken', re: /\b(spoken|spoke|called|calling|talked|discussed|call\s+done)\b/ },
   { status: 'Forwarded', re: /^(?:forwarded|fwded|fwd|shared\s+in\s+group|forwarded\s+to\s+team)\b/ },
   {
     status: 'OK / Acknowledged',
-    re: /^(ok|okay|okk|ok sir|okay sir|noted|done|yes|yes myself|myself|checking|will check|working on it|on it|sure|fine|alright|received|acknowledged)\b/,
+    re: /^(ok|okay|okk|ok\s+sir|okay\s+sir|ok\s+mam|ok\s+maam|ok\s+ji|noted|done|yes|yes\s+myself|myself|checking|will\s+check|working\s+on\s+it|on\s+it|sure|fine|alright|received|acknowledged)\b/,
   },
 ];
 
@@ -366,6 +366,7 @@ const ACK_PATTERNS: Array<{ status: BookingStatus; re: RegExp }> = [
 export function classifyAck(text: string): BookingStatus | null {
   const clean = text
     .toLowerCase()
+    .replace(/@\S+/g, ' ')
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -373,6 +374,9 @@ export function classifyAck(text: string): BookingStatus | null {
   const words = clean.split(' ').length;
   for (const { status, re } of ACK_PATTERNS) {
     if (re.test(clean) && (words <= 10 || status !== 'OK / Acknowledged')) return status;
+  }
+  if (words <= 5 && /\b(ok|okay|okk|noted|checking|acknowledged)\b/.test(clean)) {
+    return 'OK / Acknowledged';
   }
   return null;
 }

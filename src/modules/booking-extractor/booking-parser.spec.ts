@@ -120,4 +120,9 @@ Call & WhatsApp 963 963 4010`;
     expect(p3.isQuery).toBe(true);
     expect(p3.teamTag).toBe('International Ticketing Team');
   });
+  it('classifies tagged ok, fares given, and spoken replies', () => {
+    expect(parseBookingText('@Seenu ok', REF).ackStatus).toBe('OK / Acknowledged');
+    expect(parseBookingText('fares given', REF).ackStatus).toBe('Fare Given');
+    expect(parseBookingText('call done', REF).ackStatus).toBe('Spoken');
+  });
 });
