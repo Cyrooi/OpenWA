@@ -10,6 +10,7 @@ interface StoreShape {
 
 const STATUS_RANK: Record<BookingStatus, number> = {
   Pending: 0,
+  Forwarded: 1,
   'OK / Acknowledged': 1,
   Spoken: 2,
   'Fare Given': 3,
@@ -168,7 +169,7 @@ export class BookingStoreService {
       });
       if (routeMatch) return routeMatch;
     }
-    return candidates.find(r => r.status === 'Pending') || candidates[0] || null;
+    return candidates.find(r => r.status === 'Pending' || r.status === 'Forwarded') || candidates[0] || null;
   }
 
   applyStatus(

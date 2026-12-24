@@ -355,6 +355,7 @@ const ACK_PATTERNS: Array<{ status: BookingStatus; re: RegExp }> = [
     re: /\b(fare|fares|rate|rates|price|prices|quote|quotation)\s+(given|shared|sent|updated)\b|\bgiven\s+(the\s+)?(fare|rates?|price)\b/,
   },
   { status: 'Spoken', re: /\b(spoken|spoke|called|calling|talked|discussed)\b/ },
+  { status: 'Forwarded', re: /^(?:forwarded|fwded|fwd|shared\s+in\s+group|forwarded\s+to\s+team)\b/ },
   {
     status: 'OK / Acknowledged',
     re: /^(ok|okay|okk|ok sir|okay sir|noted|done|yes|yes myself|myself|checking|will check|working on it|on it|sure|fine|alright|received|acknowledged)\b/,

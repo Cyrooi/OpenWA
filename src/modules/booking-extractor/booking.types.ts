@@ -1,4 +1,4 @@
-export type BookingStatus = 'Pending' | 'OK / Acknowledged' | 'Spoken' | 'Fare Given' | 'Ticket Issued';
+export type BookingStatus = 'Pending' | 'Forwarded' | 'OK / Acknowledged' | 'Spoken' | 'Fare Given' | 'Ticket Issued';
 
 export interface BookingRow {
   /** WhatsApp message id of the query (dedupe key). */
@@ -44,6 +44,8 @@ export interface BookingIncomingMessage {
   timestamp: number;
   fromMe?: boolean;
   isGroup?: boolean;
+  isForwarded?: boolean;
+  forwardingScore?: number;
   contact?: { name?: string; pushName?: string; shortName?: string; verifiedName?: string; number?: string };
   senderPhone?: string | null;
   media?: { mimetype?: string; filename?: string; data?: string; omitted?: boolean };

@@ -30,6 +30,7 @@ const STATUS_FILL: Record<BookingStatus, string> = {
   'Ticket Issued': 'C6EFCE',
   'Fare Given': 'DDEBF7',
   Spoken: 'E4DFEC',
+  Forwarded: 'D9E1F2',
   'OK / Acknowledged': 'FFEB9C',
   Pending: 'FFC7CE',
 };

@@ -1865,7 +1865,7 @@ export interface BookingExtractorRow {
   ocrText: string;
   attachment: string;
   attendedBy: string;
-  status: 'Pending' | 'OK / Acknowledged' | 'Spoken' | 'Fare Given' | 'Ticket Issued';
+  status: 'Pending' | 'Forwarded' | 'OK / Acknowledged' | 'Spoken' | 'Fare Given' | 'Ticket Issued';
   respondedAt: string;
   responseMinutes: number | null;
 }

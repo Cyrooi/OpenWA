@@ -232,6 +232,7 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     if (!parsed.isQuery && !mediaQuery) return null;
 
     const llmPatch = await this.llm?.enrich(combined, at, parsed);
+    const isFwd = Boolean(msg.isForwarded || (msg.forwardingScore ?? 0) > 0);
     const row: BookingRow = {
       id: msg.id,
       sessionId,
@@ -247,10 +248,10 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
       queryDetails: body,
       ocrText,
       attachment,
-      attendedBy: '',
-      status: 'Pending',
-      respondedAt: '',
-      responseMinutes: null,
+      attendedBy: isFwd ? sender : '',
+      status: isFwd ? 'Forwarded' : 'Pending',
+      respondedAt: isFwd ? at.toISOString() : '',
+      responseMinutes: isFwd ? 0 : null,
     };
     return this.store.addQuery(row, this.config.retentionDays ?? 30) ? row : null;
   }

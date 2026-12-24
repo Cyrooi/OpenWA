@@ -314,4 +314,26 @@ describe('BookingExtractorService', () => {
     expect(ticket?.attachment).toBe('RT24HL0045.pdf');
     expect(store.allRows()).toHaveLength(1);
   });
+
+  it('marks forwarded queries and forwarded replies as Forwarded', async () => {
+    const { svc, store } = makeService();
+    const fwd = await svc.handleMessage(
+      base({
+        id: 'fwd1',
+        isForwarded: true,
+        body: 'Chennai to Delhi 28 dec 2 pax fare',
+        contact: { name: 'Team Member' },
+      }),
+      's1',
+    );
+    expect(fwd?.status).toBe('Forwarded');
+    expect(fwd?.attendedBy).toBe('Team Member');
+
+    await svc.handleMessage(base({ id: 'q-raw', body: 'Mumbai to Dubai 29 dec fare' }), 's1');
+    await svc.handleMessage(
+      base({ id: 'ack-fwd', body: 'forwarded', contact: { name: 'Agent B' } }),
+      's1',
+    );
+    expect(store.allRows().find(r => r.id === 'q-raw')?.status).toBe('Forwarded');
+  });
 });
