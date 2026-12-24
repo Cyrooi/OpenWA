@@ -9,17 +9,16 @@ tracks who attended each query, and emails a neat Excel report at the end of the
 
 ## What it extracts
 
-Per query: date, time, **group name**, who sent the query, client contact number mentioned,
-flight sector/route (city names and IATA codes), travel date, return date, pax, query details,
+Per query: date, time, **group name** (auto-resolved from WhatsApp), who sent the query, client contact number mentioned,
+flight sector/route (city names and IATA codes, with multi-option OCR collapse), travel date, return date, pax, query details,
 image OCR text, attachment name, who attended, status
-(`Pending`, `OK / Acknowledged`, `Spoken`, `Fare Given`, `Ticket Issued`) and response time.
+(`Pending`, `Forwarded`, `OK / Acknowledged`, `Spoken`, `Fare Given`, `Ticket Issued`), response time, **Group Query** (`Yes` when `pax > 10`), and **Team Mentioned** (`Domestic Ticketing Team`, `International Ticketing Team`, `Ticketing Team`).
 
-Attended/status matching: a quoted reply to the query wins; otherwise a short acknowledgement
-(`ok`, `ok sir`, `spoken`, `fare given`, `rates given`, `ticket issued`, `yes myself`, `checking`…)
-in the same chat is linked to the nearest preceding pending query within
-`BOOKING_ACK_WINDOW_MINUTES` (default 12 hours). Image itineraries are OCR'd and the same
-extraction runs over the image text plus caption. Document names (e.g. a tour-quote PDF) are
-recorded in the Attachment column.
+Key extraction & attendance rules:
+- **30-second DB sync:** In addition to real-time `message:received` hooks, polls OpenWA's `messages` table every 30s so restarts/reconnects never miss queries.
+- **Smart attendance:** Quoted replies, short text replies (`@name ok`, `fares given`, `call done`, `forwarded`), fare/itinerary screenshots (`Fare Given`), and `RT*.pdf` ticket attachments (`Ticket Issued`) automatically update the matching query while preserving the first attendant.
+- **Noise filtering & dedupe:** Skips forwarded promotional deal blasts, payment/UTR receipts, and Holiday/Visa-only tags (unless a ticketing team is also mentioned); deduplicates repeated queries with the same client contact + sector + date.
+- **Optional LLM fallback:** Set `BOOKING_LLM_ENABLED=true` to enrich missing `route`/`travelDate`/`pax` via an OpenAI-compatible endpoint (fails open if unavailable).
 
 Only chats in the allowlist are read (or all WhatsApp groups when `BOOKING_EXTRACTOR_GROUPS=*`, minus any groups listed in `BOOKING_EXTRACTOR_EXCLUDE_GROUPS`). With an empty allowlist, nothing is extracted.
 
@@ -37,6 +36,12 @@ Only chats in the allowlist are read (or all WhatsApp groups when `BOOKING_EXTRA
    BOOKING_EXTRACTOR_GROUPS=*
    # Optional: comma-separated chatIds (@g.us) or group names to exclude even when BOOKING_EXTRACTOR_GROUPS=*
    BOOKING_EXTRACTOR_EXCLUDE_GROUPS=
+   # Optional: keep extracted rows for N days (default 30; 0 = keep all)
+   BOOKING_RETENTION_DAYS=30
+   # Optional: LLM fallback when regex misses route/date/pax
+   BOOKING_LLM_ENABLED=false
+   BOOKING_LLM_URL=http://host.docker.internal:3001/v1/chat/completions
+   BOOKING_LLM_MODEL=gpt-4o-mini
    BOOKING_REPORT_TIME=22:00
    BOOKING_REPORT_TIMEZONE=Asia/Kolkata
    BOOKING_REPORT_TO=backoffice@roundtrip.in
@@ -60,7 +65,9 @@ Only chats in the allowlist are read (or all WhatsApp groups when `BOOKING_EXTRA
 
 ## Manual report / send (admin API key)
 
+- **Dashboard UI:** Open `/booking-reports` in the OpenWA dashboard (`http://localhost:2785/booking-reports`) to view/filter queries, download Excel, or send the email report.
 - `GET /api/booking-extractor/status` — returns `enabled`, `trackedChats`, `excludedChats`, `timeZone`, `reportTime`, `ocrEnabled`, `totalRows`, `lastDailyReportDate`
+- `GET /api/booking-extractor/rows?date=2026-12-23` — list extracted rows for a date (auto-backfills group names)
 - `GET /api/booking-extractor/report?date=2026-12-23` — download Excel
 - `POST /api/booking-extractor/send` with `{ "date": "2026-12-23" }` — email it now
 
