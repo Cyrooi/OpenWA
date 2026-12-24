@@ -16,7 +16,7 @@ const config: BookingExtractorConfig = {
   ocrEnabled: true,
 };
 
-function makeService(ocrText = '') {
+function makeService(ocrText = '', configOverride?: Partial<BookingExtractorConfig>) {
   const store = new BookingStoreService(':memory:');
   const sent: unknown[] = [];
   const email = new EmailReportService(() => ({
@@ -31,7 +31,7 @@ function makeService(ocrText = '') {
     new ExcelReportService(),
     email,
     new OcrService(() => Promise.resolve(ocrText)),
-    config,
+    { ...config, ...configOverride },
   );
   return { svc, store, sent };
 }
@@ -113,6 +113,45 @@ describe('BookingExtractorService', () => {
     expect(await svc.handleMessage(msg, 's1')).not.toBeNull();
     expect(await svc.handleMessage(msg, 's1')).toBeNull();
     expect(store.allRows()).toHaveLength(1);
+  });
+
+  it('tracks all group chats when BOOKING_EXTRACTOR_GROUPS is *', async () => {
+    const { svc } = makeService('', { groups: new Map([['*', '*']]) });
+    expect(
+      await svc.handleMessage(
+        base({ chatId: '919000000099@c.us', isGroup: false, body: 'Chennai to Delhi 25 dec fare' }),
+        's1',
+      ),
+    ).toBeNull();
+    const row = await svc.handleMessage(
+      base({ chatId: '120363000000000001@g.us', groupName: 'Any Group', body: 'Chennai to Delhi 25 dec fare' }),
+      's1',
+    );
+    expect(row?.groupName).toBe('Any Group');
+  });
+
+  it('skips groups listed in excludedGroups even when BOOKING_EXTRACTOR_GROUPS is *', async () => {
+    const { svc } = makeService('', {
+      groups: new Map([['*', '*']]),
+      excludedGroups: new Set(['120363000000000002@g.us', 'Skip Me Group']),
+    });
+    expect(
+      await svc.handleMessage(
+        base({ id: 'ex1', chatId: '120363000000000002@g.us', groupName: 'Some Group', body: 'Chennai to Delhi 25 dec fare' }),
+        's1',
+      ),
+    ).toBeNull();
+    expect(
+      await svc.handleMessage(
+        base({ id: 'ex2', chatId: '120363000000000003@g.us', groupName: 'skip me group', body: 'Chennai to Delhi 25 dec fare' }),
+        's1',
+      ),
+    ).toBeNull();
+    const kept = await svc.handleMessage(
+      base({ id: 'keep1', chatId: '120363000000000004@g.us', groupName: 'Keep Group', body: 'Chennai to Delhi 25 dec fare' }),
+      's1',
+    );
+    expect(kept?.groupName).toBe('Keep Group');
   });
 
   it('OCR itinerary image becomes a query with route/dates/pax from image text', async () => {

@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { createLogger } from '../../common/services/logger.service';
 import { HookManager } from '../../core/hooks/hook-manager.service';
 import { parseBookingText, classifyAck } from './booking-parser';
@@ -12,6 +12,8 @@ export interface BookingExtractorConfig {
   enabled: boolean;
   /** chatId -> display group name; a bare name entry matches payload chat/group name. */
   groups: Map<string, string>;
+  /** chatIds or group names to exclude even when BOOKING_EXTRACTOR_GROUPS=* is set. */
+  excludedGroups?: Set<string>;
   timeZone: string;
   reportTime: string; // HH:MM in timeZone
   ackWindowMinutes: number;
@@ -28,9 +30,16 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): BookingExtr
     if (eq > 0) groups.set(entry.slice(0, eq).trim(), entry.slice(eq + 1).trim());
     else groups.set(entry, entry);
   }
+  const excludedGroups = new Set(
+    (env.BOOKING_EXTRACTOR_EXCLUDE_GROUPS || '')
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean),
+  );
   return {
     enabled: env.BOOKING_EXTRACTOR_ENABLED === 'true',
     groups,
+    excludedGroups,
     timeZone: env.BOOKING_REPORT_TIMEZONE || 'Asia/Kolkata',
     reportTime: env.BOOKING_REPORT_TIME || '20:00',
     ackWindowMinutes: Number(env.BOOKING_ACK_WINDOW_MINUTES || 720),
@@ -51,7 +60,7 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     private readonly excel: ExcelReportService,
     private readonly email: EmailReportService,
     private readonly ocr: OcrService,
-    config?: BookingExtractorConfig,
+    @Optional() @Inject('BOOKING_EXTRACTOR_CONFIG') config?: BookingExtractorConfig,
   ) {
     this.config = config || configFromEnv();
   }
@@ -84,11 +93,27 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     if (this.timer) clearInterval(this.timer);
   }
 
+  private isExcluded(msg: BookingIncomingMessage): boolean {
+    const excluded = this.config.excludedGroups;
+    if (!excluded || excluded.size === 0) return false;
+    if (excluded.has(msg.chatId)) return true;
+    const payloadName = (msg.groupName || msg.chatName || '').trim().toLowerCase();
+    if (!payloadName) return false;
+    for (const entry of excluded) {
+      if (entry.toLowerCase() === payloadName) return true;
+    }
+    return false;
+  }
+
   /** Display name for an allowlisted chat, or null when the chat is not tracked. */
   private trackedName(msg: BookingIncomingMessage): string | null {
+    if (this.isExcluded(msg)) return null;
     if (this.config.groups.has(msg.chatId)) return this.config.groups.get(msg.chatId) as string;
     const payloadName = msg.groupName || msg.chatName;
     if (payloadName && this.config.groups.has(payloadName)) return payloadName;
+    if (this.config.groups.has('*') && (msg.isGroup || msg.chatId.endsWith('@g.us'))) {
+      return payloadName || msg.chatId;
+    }
     return null;
   }
 
@@ -197,6 +222,7 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     return {
       enabled: this.config.enabled,
       trackedChats: [...this.config.groups.entries()].map(([id, name]) => ({ id, name })),
+      excludedChats: [...(this.config.excludedGroups || [])],
       timeZone: this.config.timeZone,
       reportTime: this.config.reportTime,
       ocrEnabled: this.config.ocrEnabled,

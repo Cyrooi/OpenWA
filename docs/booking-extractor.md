@@ -21,7 +21,7 @@ in the same chat is linked to the nearest preceding pending query within
 extraction runs over the image text plus caption. Document names (e.g. a tour-quote PDF) are
 recorded in the Attachment column.
 
-Only chats in the allowlist are read. With an empty allowlist, nothing is extracted.
+Only chats in the allowlist are read (or all WhatsApp groups when `BOOKING_EXTRACTOR_GROUPS=*`, minus any groups listed in `BOOKING_EXTRACTOR_EXCLUDE_GROUPS`). With an empty allowlist, nothing is extracted.
 
 ## Setup (Windows, existing clone at `E:\Ahmed Projects\OpenWA`)
 
@@ -30,21 +30,26 @@ Only chats in the allowlist are read. With an empty allowlist, nothing is extrac
 2. In `.env` set:
 
    ```env
+   AUTO_START_SESSIONS=true
+   ENGINE_TYPE=baileys
    BOOKING_EXTRACTOR_ENABLED=true
-   # chatId=Display Name, comma-separated. Get chat ids from the OpenWA dashboard / chats API.
-   BOOKING_EXTRACTOR_GROUPS=120207000000000000@g.us=RT Joint Operations,919000000000@c.us=Direct Client
-   BOOKING_REPORT_TIME=20:00
+   # chatId=Display Name, comma-separated, or * to track all WhatsApp groups (excluding personal DMs).
+   BOOKING_EXTRACTOR_GROUPS=*
+   # Optional: comma-separated chatIds (@g.us) or group names to exclude even when BOOKING_EXTRACTOR_GROUPS=*
+   BOOKING_EXTRACTOR_EXCLUDE_GROUPS=
+   BOOKING_REPORT_TIME=22:00
    BOOKING_REPORT_TIMEZONE=Asia/Kolkata
    BOOKING_REPORT_TO=backoffice@roundtrip.in
-   SMTP_HOST=smtp.your-provider.example
+   SMTP_HOST=smtp.gmail.com
    SMTP_PORT=587
    SMTP_SECURE=false
    SMTP_USER=reports@your-domain.example
-   SMTP_PASS=your-smtp-password-or-app-password
-   BOOKING_REPORT_FROM=reports@your-domain.example
+   # For Gmail / Google Workspace with 2-Step Verification, use a 16-character App Password (no spaces).
+   SMTP_PASS=your-16-char-app-password
+   BOOKING_REPORT_FROM=Chat Extractor <reports@your-domain.example>
    ```
 
-   Keep SMTP credentials only in this local `.env` — never in chat or in git.
+   Keep SMTP credentials only in this local `.env` — never in chat or in git. `docker-compose.yml` forwards all `BOOKING_*` and `SMTP_*` variables to `openwa-api`.
 
 3. Build and start OpenWA as usual (`npm run build`, then your normal start command),
    link a **dedicated** WhatsApp number (unofficial gateway = ban risk; do not use your main
@@ -55,7 +60,7 @@ Only chats in the allowlist are read. With an empty allowlist, nothing is extrac
 
 ## Manual report / send (admin API key)
 
-- `GET /api/booking-extractor/status`
+- `GET /api/booking-extractor/status` — returns `enabled`, `trackedChats`, `excludedChats`, `timeZone`, `reportTime`, `ocrEnabled`, `totalRows`, `lastDailyReportDate`
 - `GET /api/booking-extractor/report?date=2026-12-23` — download Excel
 - `POST /api/booking-extractor/send` with `{ "date": "2026-12-23" }` — email it now
 
