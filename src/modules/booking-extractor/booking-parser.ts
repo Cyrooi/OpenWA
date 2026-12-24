@@ -398,14 +398,25 @@ const QUERY_KEYWORDS =
   /\b(price|fare|fares|ticket|tickets|flight|flights|booking|book|quote|quotation|refund|visa|itinerary|sector|sectors|pax|passenger|passengers|travel|trip|tour|hotel|package|call him|call her|please call|pls call|kya price|rate|rates|availability|available|direct|via|ticketing\s+team|domestic\s+ticketing|international\s+ticketing)\b/i;
 
 export function extractTeamTag(text: string): string {
-  if (/\bdomestic\s+ticketing(?:\s+team)?\b/i.test(text)) return 'Domestic Ticketing Team';
-  if (/\binternational\s+ticketing(?:\s+team)?\b/i.test(text)) return 'International Ticketing Team';
-  if (/(?:^|\s)@?ticketing\s+team\b/i.test(text)) return 'Ticketing Team';
-  return '';
+  const tags: string[] = [];
+  if (/\bdomestic\s+ticketing(?:\s+team)?\b/i.test(text)) tags.push('Domestic Ticketing Team');
+  if (/\binternational\s+ticketing(?:\s+team)?\b/i.test(text)) tags.push('International Ticketing Team');
+  if (tags.length === 0 && /(?:^|\s)@?ticketing\s+team\b/i.test(text)) tags.push('Ticketing Team');
+  if (/(?:^|\s)@?holidays?\s+team\b/i.test(text)) tags.push('Holidays Team');
+  if (/(?:^|\s)@?visas?\s+team\b/i.test(text)) tags.push('Visa Team');
+  return tags.join(', ');
+}
+
+export function isNonTicketingTeamOnly(text: string): boolean {
+  const hasHolidaysOrVisa = /(?:^|\s)@?(?:holidays?|visas?)\s+team\b/i.test(text);
+  const hasTicketing =
+    /\b(?:domestic|international)\s+ticketing(?:\s+team)?\b/i.test(text) ||
+    /(?:^|\s)@?ticketing\s+team\b/i.test(text);
+  return hasHolidaysOrVisa && !hasTicketing;
 }
 
 export function parseBookingText(text: string, ref: Date): ParsedBooking {
-  if (isPromotionalMessage(text)) {
+  if (isPromotionalMessage(text) || isNonTicketingTeamOnly(text)) {
     return { route: '', travelDate: '', returnDate: '', clientContact: '', pax: null, teamTag: '', isQuery: false, ackStatus: null };
   }
   const route = extractRoute(text);

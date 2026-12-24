@@ -125,4 +125,12 @@ Call & WhatsApp 963 963 4010`;
     expect(parseBookingText('fares given', REF).ackStatus).toBe('Fare Given');
     expect(parseBookingText('call done', REF).ackStatus).toBe('Spoken');
   });
+  it('skips holiday/visa-only team tags but keeps when ticketing is also mentioned', () => {
+    expect(parseBookingText('MAA DXB MAA 03Jan - 4Jan @holiday team pls call', REF).isQuery).toBe(false);
+    expect(parseBookingText('USA visa needed @visa team', REF).isQuery).toBe(false);
+
+    const all3 = parseBookingText('MAA DXB 03Jan @ticketing team @holiday team @visa team', REF);
+    expect(all3.isQuery).toBe(true);
+    expect(all3.teamTag).toBe('Ticketing Team, Holidays Team, Visa Team');
+  });
 });
