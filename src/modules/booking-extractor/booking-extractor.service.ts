@@ -356,7 +356,7 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
       isRtTicketPdf || /\b(pnr|e-?ticket|ticket\s*issued|confirmed)\b/i.test(combined)
         ? 'Ticket Issued'
         : 'Fare Given';
-    if (isMedia && !askingPrice && (looksLikeQuoteOrTicket || Boolean(msg.quotedMessage?.id))) {
+    if (isMedia && !askingPrice && (looksLikeQuoteOrTicket || Boolean(msg.quotedMessage?.id) || Boolean(parsed.route))) {
       const target = this.store.findQueryForMediaReply({
         chatId: msg.chatId,
         quotedMessageId: msg.quotedMessage?.id,
@@ -389,7 +389,7 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
           returnDate: llmPatch?.returnDate || parsed.returnDate,
           pax: llmPatch?.pax ?? parsed.pax,
           teamTag: parsed.teamTag || '',
-          queryDetails: body,
+          queryDetails: combined.slice(0, 1500),
           ocrText,
           attachment,
           attendedBy: sender,
@@ -408,7 +408,7 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     if (!parsed.isQuery && !mediaQuery) return null;
 
     const llmPatch = await this.llm?.enrich(combined, at, parsed);
-    const isFwd = Boolean(msg.isForwarded || (msg.forwardingScore ?? 0) > 0);
+    const isFwd = !askingPrice && Boolean(msg.isForwarded || (msg.forwardingScore ?? 0) > 0);
     const row: BookingRow = {
       id: msg.id,
       sessionId,
@@ -422,7 +422,7 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
       returnDate: llmPatch?.returnDate || parsed.returnDate,
       pax: llmPatch?.pax ?? parsed.pax,
       teamTag: parsed.teamTag || '',
-      queryDetails: body,
+      queryDetails: combined.slice(0, 1500),
       ocrText,
       attachment,
       attendedBy: isFwd ? sender : '',

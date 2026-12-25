@@ -557,4 +557,56 @@ describe('BookingExtractorService', () => {
     expect(row?.route).toContain('DEL');
     expect(store.allRows()).toHaveLength(1);
   });
+
+  it('pulls OCR details into queryDetails on forwarded client image ask and marks Fare Given when team replies with sector/fare image', async () => {
+    const store = new BookingStoreService(':memory:');
+    const email = new EmailReportService(() => ({ sendMail: () => Promise.resolve({}) }));
+    const ocrTexts = [
+      'IndiGo 20:15 - 21:50 SXR - DEL Direct ₹6,849 4 travellers Akasa Air 14:35 - 16:10 SXR - DEL ₹7,078',
+      'Srinagar - Srinagar Airport (SXR) to Delhi (DEL) Arrival 25 Dec 2026 16:10 Baggage 15kg',
+    ];
+    const svc = new BookingExtractorService(
+      { register: jest.fn(), unregister: jest.fn() } as never,
+      store,
+      new ExcelReportService(),
+      email,
+      new OcrService(() => Promise.resolve(ocrTexts.shift() || '')),
+      config,
+    );
+
+    const q = await svc.handleMessage(
+      base({
+        id: 'sk-1',
+        type: 'image',
+        isForwarded: true,
+        body: 'Cost for Akasha',
+        contact: { name: 'SK Vacations' },
+        media: { mimetype: 'image/jpeg', data: 'ZmFrZQ==' },
+        timestamp: Date.parse('2026-12-24T16:39:00+05:30') / 1000,
+      }),
+      's1',
+    );
+    expect(q?.status).toBe('Pending');
+    expect(q?.pax).toBe(4);
+    expect(q?.route).toBe('Srinagar (SXR) -> Delhi (DEL)');
+    expect(q?.queryDetails).toContain('Cost for Akasha');
+    expect(q?.queryDetails).toContain('Akasa Air 14:35 - 16:10');
+
+    const reply = await svc.handleMessage(
+      base({
+        id: 'bala-1',
+        type: 'image',
+        body: '',
+        contact: { name: 'RT Bala Ticketing' },
+        media: { mimetype: 'image/jpeg', data: 'ZmFrZTI=' },
+        timestamp: Date.parse('2026-12-24T16:53:00+05:30') / 1000,
+      }),
+      's1',
+    );
+    expect(reply?.status).toBe('Fare Given');
+    expect(reply?.attendedBy).toBe('RT Bala Ticketing');
+    expect(reply?.travelDate).toBe('2026-12-25');
+    expect(reply?.responseMinutes).toBe(14);
+    expect(store.allRows()).toHaveLength(1);
+  });
 });
