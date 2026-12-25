@@ -87,6 +87,7 @@ treat it as private business data.
 - Group display names come from your `chatId=Name` mapping (the inbound payload does not carry
   the group subject), so keep the mapping updated if a group is renamed.
 - OCR quality depends on image clarity; the raw OCR text is kept in the Excel so a human can
-  verify. PDF attachment _contents_ are not parsed — only the file name and caption.
+  verify. PDF attachment text is extracted via `unpdf` when inline/local PDF data is available;
+  scanned/image-only PDFs still fall back to file name and caption.
 - Extraction is rule-based (sectors, dates, phones, pax, status phrases). Unusual formats may
   land as `Pending` with the full message in Query Details for manual follow-up.

@@ -459,4 +459,79 @@ describe('BookingExtractorService', () => {
     expect(row.attendedBy).toBe('First Agent');
     expect(row.status).toBe('Fare Given');
   });
+
+  it('runs OCR on missed image queries during 30s DB sync and exposes includeDms in status', async () => {
+    const store = new BookingStoreService(':memory:');
+    const email = new EmailReportService(() => ({ sendMail: () => Promise.resolve({}) }));
+    const mockRepo = {
+      find: jest.fn().mockResolvedValue([
+        {
+          id: 'db-1',
+          waMessageId: 'wa-img-1',
+          sessionId: 's1',
+          chatId: GROUP_ID,
+          from: GROUP_ID,
+          author: '919000000010@c.us',
+          body: 'Please share fare',
+          type: 'image',
+          direction: 'incoming',
+          timestamp: Math.floor(Date.now() / 1000) - 60,
+          metadata: {
+            notifyName: 'Sync Sender',
+            media: { mimetype: 'image/jpeg', filename: 'route.jpg', data: 'ZmFrZQ==' },
+          },
+        },
+      ]),
+    };
+    const svc = new BookingExtractorService(
+      { register: jest.fn(), unregister: jest.fn() } as never,
+      store,
+      new ExcelReportService(),
+      email,
+      new OcrService(() => Promise.resolve('MAA - DEL 28 DEC 2 PAX')),
+      { ...config, includeDms: true },
+      undefined,
+      undefined,
+      mockRepo as never,
+    );
+
+    const processed = await svc.syncRecentMessages();
+    expect(processed).toBe(1);
+    const rows = store.allRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].ocrText).toBe('MAA - DEL 28 DEC 2 PAX');
+    expect(rows[0].route).toContain('MAA');
+    expect(svc.status().includeDms).toBe(true);
+  });
+
+  it('extracts route and PNR text from PDF attachments via unpdf seam', async () => {
+    const store = new BookingStoreService(':memory:');
+    const email = new EmailReportService(() => ({ sendMail: () => Promise.resolve({}) }));
+    const svc = new BookingExtractorService(
+      { register: jest.fn(), unregister: jest.fn() } as never,
+      store,
+      new ExcelReportService(),
+      email,
+      new OcrService(
+        () => Promise.resolve(''),
+        () => Promise.resolve('E-Ticket PNR: AB12CD Chennai (MAA) to Delhi (DEL) 29 DEC 2 pax'),
+      ),
+      config,
+    );
+
+    const row = await svc.handleMessage(
+      base({
+        id: 'pdf-1',
+        type: 'document',
+        body: 'Please check this ticket PDF',
+        media: { mimetype: 'application/pdf', filename: 'itinerary.pdf', data: 'JVBERi0xLjQ=' },
+      }),
+      's1',
+    );
+    expect(row).not.toBeNull();
+    expect(row?.attachment).toBe('itinerary.pdf');
+    expect(row?.ocrText).toContain('PNR: AB12CD');
+    expect(row?.route).toContain('MAA');
+    expect(row?.route).toContain('DEL');
+  });
 });

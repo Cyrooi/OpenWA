@@ -1,5 +1,6 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import * as fs from 'fs';
 import * as path from 'path';
 import { MoreThanOrEqual, Repository } from 'typeorm';
 import { createLogger } from '../../common/services/logger.service';
@@ -160,14 +161,42 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
         const msgId = m.waMessageId || m.id;
         if (this.seenMessageIds.has(msgId)) continue;
         this.seenMessageIds.add(msgId);
-        if (this.seenMessageIds.size > 5000) this.seenMessageIds.clear();
+        if (this.seenMessageIds.size > 5000) {
+          const dropCount = this.seenMessageIds.size - 2500;
+          let dropped = 0;
+          for (const id of this.seenMessageIds) {
+            this.seenMessageIds.delete(id);
+            if (++dropped >= dropCount) break;
+          }
+        }
         const meta = (m.metadata || {}) as {
           isForwarded?: boolean;
           forwardingScore?: number;
           quotedMessage?: { id: string; body: string };
           notifyName?: string;
           pushName?: string;
+          media?: { mimetype?: string; filename?: string; data?: string };
         };
+        let mediaData = meta.media?.data;
+        const isPdfRow =
+          m.type === 'document' &&
+          Boolean(
+            m.mediaMimetype?.toLowerCase().includes('pdf') ||
+            meta.media?.filename?.toLowerCase().endsWith('.pdf') ||
+            m.mediaPath?.toLowerCase().endsWith('.pdf'),
+          );
+        if (!mediaData && (m.type === 'image' || isPdfRow) && m.mediaPath) {
+          try {
+            const st = fs.statSync(m.mediaPath);
+            if (st.isFile() && st.size > 0 && st.size <= 10 * 1024 * 1024) {
+              mediaData = fs.readFileSync(m.mediaPath).toString('base64');
+            }
+          } catch {
+            // Remote storage key or missing file; continue without OCR data.
+          }
+        }
+        const mediaFilename = meta.media?.filename || (m.mediaPath ? path.basename(m.mediaPath) : undefined);
+        const mediaMimetype = meta.media?.mimetype || m.mediaMimetype || undefined;
         const incoming: BookingIncomingMessage = {
           id: msgId,
           chatId: m.chatId,
@@ -182,9 +211,10 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
           isForwarded: meta.isForwarded,
           forwardingScore: meta.forwardingScore,
           quotedMessage: meta.quotedMessage,
-          media: m.mediaPath
-            ? { mimetype: m.mediaMimetype || undefined, filename: path.basename(m.mediaPath) }
-            : undefined,
+          media:
+            mediaFilename || mediaMimetype || mediaData
+              ? { mimetype: mediaMimetype, filename: mediaFilename, data: mediaData }
+              : undefined,
         };
         if (m.direction === MessageDirection.OUTGOING) {
           await this.handleOutgoingMessage(incoming, m.sessionId);
@@ -291,8 +321,12 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     }
 
     let ocrText = '';
-    if (this.config.ocrEnabled && msg.type === 'image' && msg.media?.data) {
-      ocrText = await this.ocr.extractText(msg.media.data);
+    const isPdfDoc =
+      msg.type === 'document' &&
+      Boolean(msg.media?.mimetype?.toLowerCase().includes('pdf') || msg.media?.filename?.toLowerCase().endsWith('.pdf'));
+    if (this.config.ocrEnabled && msg.media?.data) {
+      if (msg.type === 'image') ocrText = await this.ocr.extractText(msg.media.data);
+      else if (isPdfDoc) ocrText = await this.ocr.extractPdfText(msg.media.data);
     }
     const combined = [body, ocrText].filter(Boolean).join('\n');
     if (!combined && !msg.media?.filename) return null;
@@ -378,8 +412,12 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     const attachment = msg.media?.filename || '';
 
     let ocrText = '';
-    if (this.config.ocrEnabled && msg.type === 'image' && msg.media?.data) {
-      ocrText = await this.ocr.extractText(msg.media.data);
+    const isPdfDoc =
+      msg.type === 'document' &&
+      Boolean(msg.media?.mimetype?.toLowerCase().includes('pdf') || msg.media?.filename?.toLowerCase().endsWith('.pdf'));
+    if (this.config.ocrEnabled && msg.media?.data) {
+      if (msg.type === 'image') ocrText = await this.ocr.extractText(msg.media.data);
+      else if (isPdfDoc) ocrText = await this.ocr.extractPdfText(msg.media.data);
     }
     const combined = [body, ocrText].filter(Boolean).join('\n');
     if (!combined && !attachment) return null;
@@ -515,6 +553,7 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
       enabled: this.config.enabled,
       trackedChats: [...this.config.groups.entries()].map(([id, name]) => ({ id, name })),
       excludedChats: [...(this.config.excludedGroups || [])],
+      includeDms: Boolean(this.config.includeDms),
       timeZone: this.config.timeZone,
       reportTime: this.config.reportTime,
       ocrEnabled: this.config.ocrEnabled,
