@@ -534,4 +534,27 @@ describe('BookingExtractorService', () => {
     expect(row?.route).toContain('MAA');
     expect(row?.route).toContain('DEL');
   });
+
+  it('marks standalone fare/schedule image with sector as Fare Given instead of Pending', async () => {
+    const { svc, store } = makeService(
+      'Airline Departure Arrival Baggage Duration Cabin Fare Type Net Fare Srinagar (SXR) 26 Dec 2026 Delhi (DEL) 10911',
+    );
+
+    const row = await svc.handleMessage(
+      base({
+        id: 'fare-img-1',
+        type: 'image',
+        body: 'full schedule for tomorrow',
+        contact: { name: 'Suresh RT' },
+        media: { mimetype: 'image/jpeg', data: 'ZmFrZQ==' },
+      }),
+      's1',
+    );
+    expect(row).not.toBeNull();
+    expect(row?.status).toBe('Fare Given');
+    expect(row?.attendedBy).toBe('Suresh RT');
+    expect(row?.route).toContain('SXR');
+    expect(row?.route).toContain('DEL');
+    expect(store.allRows()).toHaveLength(1);
+  });
 });

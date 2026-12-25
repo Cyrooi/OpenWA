@@ -440,6 +440,13 @@ export function isTourItinerary(text: string): boolean {
 const QUERY_KEYWORDS =
   /\b(price|fare|fares|ticket|tickets|flight|flights|booking|book|quote|quotation|refund|reissue|reschedule|charges|cancellation|date\s+change|wheelchair|wheal\s*chair|boarding\s+pass|sector|sectors|pax|passenger|passengers|travel|call|call him|call her|please call|pls call|kya price|rate|rates|availability|available|direct|via|ticketing\s+team|domestic\s+ticketing|international\s+ticketing)\b/i;
 
+/** Stronger service/ask keywords required when a message has only a date and no route, phone, pax, or team tag. */
+const EXPLICIT_SERVICE_KEYWORDS =
+  /\b(price|fare|fares|ticket|tickets|booking|quote|quotation|refund|reissue|reschedule|charges|cancellation|date\s+change|wheelchair|wheal\s*chair|boarding\s+pass|kya price|rate|rates)\b/i;
+
+const NEGATIVE_AVAILABILITY_CHATTER =
+  /\b(?:no\s+(?:flights?|seats?|options?|availability|direct\s+flights?)|not\s+(?:available|showing|operating)|sold\s+out|flights?\s+not\s+available|no\s+flights?\s+showing)\b/i;
+
 export function extractTeamTag(text: string): string {
   const tags: string[] = [];
   if (/\bdomestic\s+ticketing(?:\s+team)?\b/i.test(text)) tags.push('Domestic Ticketing Team');
@@ -474,6 +481,8 @@ export function parseBookingText(text: string, ref: Date): ParsedBooking {
   const teamTag = extractTeamTag(text);
   const ackStatus = classifyAck(text);
   const hasKeyword = QUERY_KEYWORDS.test(text);
+  const hasServiceKeyword = EXPLICIT_SERVICE_KEYWORDS.test(text);
+  const isAvailabilityChatter = NEGATIVE_AVAILABILITY_CHATTER.test(text);
   const wordCount = text.trim().split(/\s+/).filter(Boolean).length;
   const isStandaloneContact = clientContact !== '' && wordCount <= 6;
   const isQuery =
@@ -481,7 +490,7 @@ export function parseBookingText(text: string, ref: Date): ParsedBooking {
     (route !== '' ||
       teamTag !== '' ||
       isStandaloneContact ||
-      (dates.length > 0 && hasKeyword) ||
+      (!isAvailabilityChatter && dates.length > 0 && hasServiceKeyword) ||
       (clientContact !== '' && hasKeyword) ||
       (pax !== null && hasKeyword));
   return {

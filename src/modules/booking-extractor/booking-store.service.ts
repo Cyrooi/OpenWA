@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
 import { BookingRow, BookingStatus } from './booking.types';
@@ -20,16 +20,24 @@ const STATUS_RANK: Record<BookingStatus, number> = {
 /**
  * JSON-file store for extracted booking rows. Deliberately not a TypeORM entity: this feature is
  * opt-in and self-contained, so it must not force a database migration on every OpenWA install.
- * Writes are atomic (tmp file + rename) and rows are deduped by WhatsApp message id.
+ * Writes are debounced, serialized, and atomic (tmp file + rename) with synchronous flush on shutdown.
  */
 @Injectable()
-export class BookingStoreService {
+export class BookingStoreService implements OnModuleDestroy {
   private data: StoreShape = { rows: [], lastDailyReportDate: '' };
   private loaded = false;
+  private dirty = false;
+  private flushTimer: NodeJS.Timeout | null = null;
+  private writeChain: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly filePath: string = process.env.BOOKING_EXTRACTOR_STORE_PATH || './data/booking-extractor.json',
   ) {}
+
+  async onModuleDestroy(): Promise<void> {
+    await this.writeChain.catch(() => undefined);
+    this.flushSync();
+  }
 
   private load(): void {
     if (this.loaded) return;
@@ -48,6 +56,40 @@ export class BookingStoreService {
 
   private save(): void {
     if (this.filePath === ':memory:') return;
+    this.dirty = true;
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
+      void this.flushAsync();
+    }, 250);
+    this.flushTimer.unref?.();
+  }
+
+  /** Persist pending changes asynchronously without blocking the event loop. */
+  flushAsync(): Promise<void> {
+    if (this.filePath === ':memory:' || !this.dirty) return this.writeChain;
+    this.dirty = false;
+    const payload = JSON.stringify(this.data, null, 2);
+    const target = this.filePath;
+    const tmp = `${target}.tmp`;
+    this.writeChain = this.writeChain
+      .then(async () => {
+        await fs.promises.mkdir(path.dirname(path.resolve(target)), { recursive: true });
+        await fs.promises.writeFile(tmp, payload);
+        await fs.promises.rename(tmp, target);
+      })
+      .catch(() => undefined);
+    return this.writeChain;
+  }
+
+  /** Synchronous flush for process shutdown. */
+  flushSync(): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    if (this.filePath === ':memory:' || !this.dirty) return;
+    this.dirty = false;
     fs.mkdirSync(path.dirname(path.resolve(this.filePath)), { recursive: true });
     const tmp = `${this.filePath}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2));

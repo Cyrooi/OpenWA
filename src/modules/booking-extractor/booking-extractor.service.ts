@@ -348,10 +348,14 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
     const askingPrice = /\?|\b(cost|kya price|pls|please|need|looking|check|rate\s*\?|fare\s*\?)\b/i.test(body);
     const looksLikeQuoteOrTicket =
       isRtTicketPdf ||
-      /\b(baggage|terminal|cabin|check-?in|non-?stop|duration|arrival|departure|economy|pnr|e-?ticket|booking\s*ref|total\s*fare|inr)\b/i.test(
+      /\b(baggage|terminal|cabin|check-?in|non-?stop|duration|arrival|departure|economy|pnr|e-?ticket|booking\s*ref|total\s*fare|net\s*fare|fare\s*type|airline|full\s*schedule|schedule\s*for|inr)\b/i.test(
         combined,
       ) ||
       /₹/.test(combined);
+    const mediaStatus: BookingStatus =
+      isRtTicketPdf || /\b(pnr|e-?ticket|ticket\s*issued|confirmed)\b/i.test(combined)
+        ? 'Ticket Issued'
+        : 'Fare Given';
     if (isMedia && !askingPrice && (looksLikeQuoteOrTicket || Boolean(msg.quotedMessage?.id))) {
       const target = this.store.findQueryForMediaReply({
         chatId: msg.chatId,
@@ -362,11 +366,40 @@ export class BookingExtractorService implements OnModuleInit, OnModuleDestroy {
         windowMinutes: this.config.ackWindowMinutes,
       });
       if (target) {
-        const mediaStatus =
-          isRtTicketPdf || /\b(pnr|e-?ticket|ticket\s*issued|confirmed)\b/i.test(combined)
-            ? 'Ticket Issued'
-            : 'Fare Given';
+        this.store.enrichMissingFields(target, {
+          route: parsed.route,
+          travelDate: parsed.travelDate,
+          returnDate: parsed.returnDate,
+          ocrText,
+        });
         return this.store.applyStatus(target, mediaStatus, sender, at, attachment || undefined);
+      }
+      if (looksLikeQuoteOrTicket && (parsed.route || isRtTicketPdf || /₹|\b(total\s*fare|net\s*fare|inr|pnr)\b/i.test(combined))) {
+        const llmPatch = await this.llm?.enrich(combined, at, parsed);
+        const quoteRow: BookingRow = {
+          id: msg.id,
+          sessionId,
+          chatId: msg.chatId,
+          groupName: isGroup ? tracked : tracked && tracked !== msg.chatId ? `Direct: ${tracked}` : 'Direct chat',
+          timestamp: at.toISOString(),
+          querySentBy: sender,
+          clientContact: llmPatch?.clientContact || parsed.clientContact,
+          route: llmPatch?.route || parsed.route,
+          travelDate: llmPatch?.travelDate || parsed.travelDate,
+          returnDate: llmPatch?.returnDate || parsed.returnDate,
+          pax: llmPatch?.pax ?? parsed.pax,
+          teamTag: parsed.teamTag || '',
+          queryDetails: body,
+          ocrText,
+          attachment,
+          attendedBy: sender,
+          status: mediaStatus,
+          respondedAt: at.toISOString(),
+          responseMinutes: 0,
+        };
+        return this.store.addQuery(quoteRow, this.config.retentionDays ?? 30, this.config.ackWindowMinutes)
+          ? quoteRow
+          : null;
       }
     }
 

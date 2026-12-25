@@ -202,4 +202,11 @@ Kindly confi the cancelation`;
     expect(boardingPass.isQuery).toBe(true);
     expect(boardingPass.route).toBe('Hyderabad (HYD) -> Udaipur (UDR) -> Chennai (MAA)');
   });
+
+  it('ignores casual talking/availability replies without route, contact, or pax', () => {
+    expect(parseBookingText('today no flights available ji', REF).isQuery).toBe(false);
+    expect(parseBookingText('tomorrow options', REF).isQuery).toBe(false);
+    expect(parseBookingText('akasa not available tomorrow', REF).isQuery).toBe(false);
+    expect(parseBookingText('no flights showing today', REF).isQuery).toBe(false);
+  });
 });
