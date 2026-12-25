@@ -1,4 +1,6 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import * as fs from 'fs';
+import * as path from 'path';
 import { createLogger } from '../../common/services/logger.service';
 
 /** Recognizer seam so tests can mock OCR without loading tesseract.js. */
@@ -49,20 +51,56 @@ export class OcrService implements OnModuleDestroy {
   private async getWorker(): Promise<TesseractWorker> {
     if (!this.workerPromise) {
       this.workerPromise = (async () => {
+        const cachePath = path.resolve(process.env.BOOKING_OCR_CACHE_DIR || './data');
+        fs.mkdirSync(cachePath, { recursive: true });
         const tesseract = (await import('tesseract.js')) as unknown as {
-          createWorker: (lang: string) => Promise<TesseractWorker>;
+          createWorker: (lang: string, oem?: number, opts?: { cachePath?: string }) => Promise<TesseractWorker>;
         };
-        return tesseract.createWorker('eng');
+        return tesseract.createWorker('eng', 1, { cachePath });
       })();
     }
     return this.workerPromise;
   }
 
+  private async preprocessForOcr(image: Buffer): Promise<Buffer> {
+    try {
+      const sharpMod = (await import('sharp')) as unknown as {
+        default?: (input: Buffer) => {
+          metadata: () => Promise<{ width?: number }>;
+          grayscale: () => {
+            stats: () => Promise<{ channels: Array<{ mean: number }> }>;
+            resize: (opts: { width: number }) => unknown;
+            negate: () => unknown;
+            normalize: () => { png: () => { toBuffer: () => Promise<Buffer> } };
+          };
+        };
+      };
+      const sharpFn = sharpMod.default || (sharpMod as unknown as NonNullable<typeof sharpMod.default>);
+      if (typeof sharpFn !== 'function') return image;
+      const meta = await sharpFn(image).metadata();
+      const stats = await sharpFn(image).grayscale().stats();
+      let pipe = sharpFn(image).grayscale() as unknown as {
+        resize: (opts: { width: number }) => unknown;
+        negate: () => unknown;
+        normalize: () => { png: () => { toBuffer: () => Promise<Buffer> } };
+      };
+      if ((meta.width || 0) > 0 && (meta.width || 0) < 1800) {
+        pipe = pipe.resize({ width: Math.min(2400, (meta.width || 800) * 2) }) as typeof pipe;
+      }
+      if ((stats.channels?.[0]?.mean ?? 255) < 128) {
+        pipe = pipe.negate() as typeof pipe;
+      }
+      return await pipe.normalize().png().toBuffer();
+    } catch {
+      return image;
+    }
+  }
+
   private recognizeWithDefaultWorker(image: Buffer): Promise<string> {
     const run = this.queue.then(async () => {
-      const worker = await this.getWorker();
+      const [worker, prepared] = await Promise.all([this.getWorker(), this.preprocessForOcr(image)]);
       try {
-        const { data } = await worker.recognize(image);
+        const { data } = await worker.recognize(prepared);
         return data.text || '';
       } finally {
         this.scheduleIdleTerminate();

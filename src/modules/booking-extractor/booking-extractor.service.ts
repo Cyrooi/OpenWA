@@ -61,7 +61,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): BookingExtr
     includeDms: env.BOOKING_EXTRACTOR_INCLUDE_DMS === 'true',
     timeZone: env.BOOKING_REPORT_TIMEZONE || 'Asia/Kolkata',
     reportTime: env.BOOKING_REPORT_TIME || '20:00',
-    ackWindowMinutes: Number(env.BOOKING_ACK_WINDOW_MINUTES || 720),
+    ackWindowMinutes: Number(env.BOOKING_ACK_WINDOW_MINUTES || 2880),
     ocrEnabled: env.BOOKING_OCR_ENABLED !== 'false',
     retentionDays: Number(env.BOOKING_RETENTION_DAYS || 30),
   };

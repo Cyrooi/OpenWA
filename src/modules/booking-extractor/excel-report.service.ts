@@ -25,6 +25,7 @@ export const REPORT_COLUMNS: Array<{
   { header: 'Response Time', width: 14, value: r => (r.responseMinutes === null ? '' : `${r.responseMinutes} min`) },
   { header: 'Group Query', width: 13, value: r => (r.pax !== null && r.pax > 10 ? 'Yes' : 'No') },
   { header: 'Team Mentioned', width: 24, value: r => r.teamTag || '' },
+  { header: 'Attended Time', width: 14, value: (r, _i, tz) => (r.respondedAt ? formatTime(r.respondedAt, tz) : '') },
 ];
 
 const STATUS_FILL: Record<BookingStatus, string> = {

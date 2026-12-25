@@ -58,6 +58,7 @@ uploads/
 # Database
 *.db
 *.sqlite
+*.traineddata
 *.sqlite3
 
 # Docker

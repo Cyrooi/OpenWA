@@ -609,4 +609,48 @@ describe('BookingExtractorService', () => {
     expect(reply?.responseMinutes).toBe(14);
     expect(store.allRows()).toHaveLength(1);
   });
+
+  it('matches late fare replies up to 48h later and records query and fare-given timings', async () => {
+    const store = new BookingStoreService(':memory:');
+    const email = new EmailReportService(() => ({ sendMail: () => Promise.resolve({}) }));
+    const ocrTexts = [
+      'Srinagar (SXR) to Delhi (DEL) 26 Dec 2026 Total Fare INR 7078',
+    ];
+    const svc = new BookingExtractorService(
+      { register: jest.fn(), unregister: jest.fn() } as never,
+      store,
+      new ExcelReportService(),
+      email,
+      new OcrService(() => Promise.resolve(ocrTexts.shift() || '')),
+      { ...config, ackWindowMinutes: 2880 },
+    );
+
+    const q = await svc.handleMessage(
+      base({
+        id: 'late-q1',
+        body: 'Srinagar to Delhi 26 dec 2 pax fare',
+        contact: { name: 'SK Vacations' },
+        timestamp: Date.parse('2026-12-24T18:00:00+05:30') / 1000,
+      }),
+      's1',
+    );
+    expect(q?.status).toBe('Pending');
+
+    const reply = await svc.handleMessage(
+      base({
+        id: 'late-r1',
+        type: 'image',
+        body: '',
+        contact: { name: 'RT Bala Ticketing' },
+        media: { mimetype: 'image/jpeg', data: 'ZmFrZTI=' },
+        timestamp: Date.parse('2026-12-25T14:00:00+05:30') / 1000, // 20 hours later
+      }),
+      's1',
+    );
+    expect(reply?.status).toBe('Fare Given');
+    expect(reply?.attendedBy).toBe('RT Bala Ticketing');
+    expect(reply?.respondedAt).toBe(new Date('2026-12-25T14:00:00+05:30').toISOString());
+    expect(reply?.responseMinutes).toBe(20 * 60);
+    expect(store.allRows()).toHaveLength(1);
+  });
 });
