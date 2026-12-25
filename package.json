@@ -69,9 +69,9 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1173.0",
-    "@bull-board/api": "^9.13.2",
-    "@bull-board/express": "^9.13.2",
-    "@bull-board/nestjs": "^9.13.2",
+    "@bull-board/api": "9.13.2",
+    "@bull-board/express": "9.13.2",
+    "@bull-board/nestjs": "9.13.2",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@nestjs/bullmq": "^11.0.5",
     "@nestjs/common": "^11.2.11",
@@ -553,6 +553,7 @@
     "typeorm": {
       "ioredis": "$ioredis"
     },
-    "puppeteer": "$puppeteer"
+    "puppeteer": "$puppeteer",
+    "@nestjs/bull-shared": "^11.0.5"
   }
 }
